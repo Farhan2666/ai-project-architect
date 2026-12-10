@@ -215,7 +215,7 @@ export interface QualityReport {
 }
 
 /** Fast heuristic for missing topics, not an LLM factuality or truth score. */
-export function assessStageQuality(stage: number, document: string): QualityReport {
+export function assessStageQuality(stage: number, document: string, previousSummaries?: unknown): QualityReport {
   const guide = STAGE_GUIDES[stage];
   const candidate = clean(document ?? "");
   if (!guide) throw new Error("Tahap tidak valid");
@@ -223,12 +223,19 @@ export function assessStageQuality(stage: number, document: string): QualityRepo
   const missing = guide.required.filter((rule) => !rule.pattern.test(candidate)).map((rule) => rule.label);
   const tooShort = candidate.length < 550;
   const hasStructure = /^#{1,3}\s+\S/m.test(candidate);
+  const summaries = normaliseSummaries(previousSummaries);
+  // Check cross-stage feature references only when earlier specs actually define IDs.
+  const knownFeatureIds = [...new Set((summaries.prd ?? "").match(/\bF-\d{3}\b/gi) ?? [])];
+  const hasTraceabilityGap = stage >= 2 && knownFeatureIds.length >= 2 &&
+    !knownFeatureIds.some((id) => candidate.toUpperCase().includes(id.toUpperCase()));
+  if (hasTraceabilityGap) missing.push("rujukan ID fitur PRD (F-001 dst.)");
   const coverage = Math.round((passed.length / guide.required.length) * 100);
-  const score = Math.max(0, Math.min(100, coverage - (tooShort ? 15 : 0) - (!hasStructure ? 10 : 0)));
+  const score = Math.max(0, Math.min(100, coverage - (tooShort ? 15 : 0) - (!hasStructure ? 10 : 0) - (hasTraceabilityGap ? 15 : 0)));
   return {
     score, passed, missing, tooShort,
-    // Repair on serious structural gaps only, not for a single missing keyword.
-    needsRepair: tooShort || missing.length >= Math.ceil(guide.required.length * .6),
+    // Only flag meaningful gaps; this is a heuristic, not a factuality verdict.
+    needsRepair: tooShort || !hasStructure || hasTraceabilityGap ||
+      missing.length >= Math.ceil(guide.required.length * .6),
   };
 }
 
