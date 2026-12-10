@@ -100,7 +100,7 @@ export const useProjectStore = create<ProjectState>()(
 
       setDocument: (doc) => {
         set({ document: doc });
-        setDocumentData(doc);
+        void setDocumentData(doc);
         saveAutoBackup(useProjectStore.getState());
       },
 
@@ -129,7 +129,7 @@ export const useProjectStore = create<ProjectState>()(
           document: "",
           completedStages: [],
         });
-        deleteProjectData();
+        void deleteProjectData();
       },
 
       hydrateDocument: async () => {
@@ -151,11 +151,19 @@ export const useProjectStore = create<ProjectState>()(
             const data = JSON.parse(raw);
             const updates: Record<string, unknown> = {};
             if (data?.document) updates.document = data.document;
-            if (data?.stages && Object.keys(data.stages).length > Object.keys(state.stages).length) {
-              const stageKeys = (Object.keys(state.stages) as (keyof StageData)[]).filter(k => Object.keys(state.stages[k]).length === 0);
-              if (stageKeys.length > 0) {
-                updates.stages = { ...state.stages, ...data.stages };
+            if (data?.stages && typeof data.stages === "object") {
+              const recovered: StageData = { ...state.stages };
+              let shouldRestore = false;
+              for (const key of Object.keys(INITIAL_STAGES) as (keyof StageData)[]) {
+                const backupStage = data.stages[key];
+                if (backupStage && typeof backupStage === "object" && !Array.isArray(backupStage) &&
+                    Object.values(backupStage).every((value) => typeof value === "string") &&
+                    Object.keys(state.stages[key]).length === 0 && Object.keys(backupStage).length > 0) {
+                  recovered[key] = backupStage;
+                  shouldRestore = true;
+                }
               }
+              if (shouldRestore) updates.stages = recovered;
             }
             if (Object.keys(updates).length > 0) {
               set(updates);
