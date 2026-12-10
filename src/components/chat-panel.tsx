@@ -318,7 +318,7 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
       });
 
       if (compRes.ok) {
-        competitiveContext = compactEvidence(await readPlainStream(compRes), 2_000);
+        competitiveContext = (await readPlainStream(compRes)).slice(0, 5_000);
         if (competitiveContext) {
           appendDocument(`\n\n## 🔍 Competitive Analysis\n\n${competitiveContext}`);
           show("✅ Riset kompetitor selesai, mulai generate dokumen...");
