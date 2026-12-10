@@ -134,6 +134,7 @@ export default function ChatPanel() {
   // State untuk fitur Auto Generate All
   const [isAutoRunning, setIsAutoRunning] = useState(false);
   const [autoError, setAutoError] = useState<string | null>(null);
+  const [hasSavedIdea, setHasSavedIdea] = useState(() => typeof window !== "undefined" && Boolean(window.localStorage.getItem(IDEA_STORAGE_KEY)));
   const [autoProgress, setAutoProgress] = useState<{ current: number; label: string } | null>(null);
   const stageInfo = STAGES[activeStage];
   const suggestions = STAGE_SUGGESTIONS[activeStage];
@@ -296,7 +297,7 @@ export default function ChatPanel() {
     if (!ideaText || !apiKey || isAutoRunning) return;
 
     if (!resume && project.document.trim() && !window.confirm("Dokumen lama sudah ada. Auto Generate akan menambahkan konten baru ke dokumen tersebut. Lanjutkan?")) return;
-    if (!resume) localStorage.setItem(IDEA_STORAGE_KEY, ideaText.slice(0, 8_000));
+    if (!resume) { localStorage.setItem(IDEA_STORAGE_KEY, ideaText.slice(0, 8_000)); setHasSavedIdea(true); }
     setIsAutoRunning(true);
     setAutoError(null);
     if (!resume) setInput("");
@@ -576,12 +577,12 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
           {diagnosticMessage && <p className="mt-2 text-xs text-amber-100">{diagnosticMessage}</p>}
         </div>
       )}
-      {!isAutoRunning && !isLoading && apiKey && completedStages.length > 0 && completedStages.length < 6 && (
+      {!isAutoRunning && !isLoading && apiKey && completedStages.length < 6 && (completedStages.length > 0 || hasSavedIdea) && (
         <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-[#53674c] bg-[#2c3a2f] px-3 py-3">
-          <span className="text-xs text-[#d4e3cb]">{completedStages.length}/6 tahap selesai. Lanjutkan tanpa mengulang hasil sebelumnya.</span>
+          <span className="text-xs text-[#d4e3cb]">{completedStages.length === 0 ? "Pembuatan belum berhasil. Coba lagi dari tahap pertama tanpa mengetik ide ulang." : `${completedStages.length}/6 tahap selesai. Lanjutkan tanpa mengulang hasil sebelumnya.`}</span>
           <button type="button" onClick={() => void handleAutoGenerateAll(true)}
             className="shrink-0 rounded-lg bg-[#c2d8aa] px-3 py-2 text-xs font-semibold text-[#1c2c21]">
-            Lanjutkan
+            {completedStages.length === 0 ? "Coba lagi" : "Lanjutkan"}
           </button>
         </div>
       )}
