@@ -10,9 +10,6 @@ import { useApiKeyStore } from "@/store/api-key";
 import { useProjectStore, STAGES, type StageId } from "@/store/project";
 import { Send, Loader2, Key, ChevronRight, Mic, MicOff, Sparkles, Zap } from "lucide-react";
 import { useToast } from "@/components/toast";
-import { useWebResearchStore } from "@/store/web-research";
-import { makeCompactStageRequest } from "@/lib/generation-resilience";
-import { assessStageQuality, buildRepairRequest, getStageRequest, compactEvidence, STAGE_KEYS } from "@/lib/context-engine";
 
 function getMessageDisplayContent(m: UIMessage): string {
   const rawText = m.parts.filter((part) => part.type === "text").map((part) => part.text).join("");
@@ -72,7 +69,8 @@ interface SpeechRecognitionAlternative {
   confidence: number;
 }
 
-// Detect provider errors that may happen after a successful HTTP 200.
+// Helper: baca plain text stream dari /api/generate
+// /api/generate menggunakan toTextStreamResponse() sehingga response adalah plain text
 async function readPlainStream(res: Response): Promise<string> {
   const reader = res.body?.getReader();
   if (!reader) return "";
@@ -86,43 +84,14 @@ async function readPlainStream(res: Response): Promise<string> {
   }
   // Flush decoder
   fullText += decoder.decode();
-  const marker = "[[APA_GENERATION_ERROR]]";
-  const errorAt = fullText.indexOf(marker);
-  if (errorAt !== -1) {
-    const detail = fullText.slice(errorAt + marker.length).trim();
-    throw new Error(detail || "Provider AI gagal saat mengirim respons.");
-  }
   return fullText.trim();
 }
-
-const IDEA_STORAGE_KEY = "ai-project-architect-last-idea";
 
 export default function ChatPanel() {
   const { apiKey, provider, openModal } = useApiKeyStore();
   const store = useProjectStore();
-  const { activeStage, completedStages, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
+  const { activeStage, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
   const { show } = useToast();
-  const { enabled: webResearchEnabled, setEnabled: setWebResearchEnabled } = useWebResearchStore();
-  const [webStatus, setWebStatus] = useState<"checking" | "ready" | "unavailable">("checking");
-  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
-  const [diagnosticMessage, setDiagnosticMessage] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/web-status", { cache: "no-store", signal: controller.signal })
-      .then((response) => response.ok ? response.json() : { available: false })
-      .then((body: { available?: boolean }) => {
-        if (controller.signal.aborted) return;
-        const ready = body.available === true;
-        setWebStatus(ready ? "ready" : "unavailable");
-        if (!ready) useWebResearchStore.getState().setEnabled(false);
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setWebStatus("unavailable");
-        useWebResearchStore.getState().setEnabled(false);
-      });
-    return () => controller.abort();
-  }, []);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
@@ -134,7 +103,6 @@ export default function ChatPanel() {
   // State untuk fitur Auto Generate All
   const [isAutoRunning, setIsAutoRunning] = useState(false);
   const [autoError, setAutoError] = useState<string | null>(null);
-  const [hasSavedIdea, setHasSavedIdea] = useState(() => typeof window !== "undefined" && Boolean(window.localStorage.getItem(IDEA_STORAGE_KEY)));
   const [autoProgress, setAutoProgress] = useState<{ current: number; label: string } | null>(null);
   const stageInfo = STAGES[activeStage];
   const suggestions = STAGE_SUGGESTIONS[activeStage];
@@ -157,17 +125,17 @@ export default function ChatPanel() {
       },
       body: () => {
         const currentStage = useProjectStore.getState().activeStage;
-        const { stages, appName: currentName } = useProjectStore.getState();
-        const summaries: Record<string, string> = {};
-        for (const key of STAGE_KEYS.slice(0, currentStage)) {
-          const summary = stages[key]?.summary;
-          if (summary) summaries[key] = summary;
+        const body: Record<string, unknown> = { stage: currentStage };
+        // Kirim summary stage sebelumnya saat di stage 5 (Task Breakdown)
+        if (currentStage === 5) {
+          const { stages } = useProjectStore.getState();
+          const summaries: Record<string, string> = {};
+          for (const key of ["brand", "prd", "srs", "sdd", "ux"] as const) {
+            const s = stages[key]?.summary;
+            if (s) summaries[key] = s;
+          }
+          if (Object.keys(summaries).length > 0) body.previousStageSummaries = summaries;
         }
-        const body: Record<string, unknown> = {
-          stage: currentStage, projectName: currentName,
-          previousStageSummaries: summaries,
-          webSearch: useWebResearchStore.getState().enabled,
-        };
         return body;
       },
     }),
@@ -281,38 +249,24 @@ export default function ChatPanel() {
     setInput("");
   };
 
-  const handleAutoGenerateAll = useCallback(async (resume = false) => {
-    const project = useProjectStore.getState();
-    const existingSummaries = Object.fromEntries(
-      STAGE_KEYS.filter((key) => !!project.stages[key]?.summary)
-        .map((key) => [key, project.stages[key].summary])
-    ) as Record<string, string>;
-    // Older projects never stored their original idea. Recover the most useful
-    // available brief rather than forcing the user to repeat five successful stages.
-    const ideaText = resume
-      ? (localStorage.getItem(IDEA_STORAGE_KEY) ||
-          existingSummaries.prd?.slice(0, 2_000) ||
-          existingSummaries.brand?.slice(0, 2_000) || project.appName)
-      : input.trim();
+  const handleAutoGenerateAll = useCallback(async () => {
+    const ideaText = input.trim();
     if (!ideaText || !apiKey || isAutoRunning) return;
 
-    if (!resume && project.document.trim() && !window.confirm("Dokumen lama sudah ada. Auto Generate akan menambahkan konten baru ke dokumen tersebut. Lanjutkan?")) return;
-    if (!resume) { localStorage.setItem(IDEA_STORAGE_KEY, ideaText.slice(0, 8_000)); setHasSavedIdea(true); }
+    if (useProjectStore.getState().document.trim() && !window.confirm("Dokumen lama sudah ada. Auto Generate akan menambahkan konten baru ke dokumen tersebut. Lanjutkan?")) return;
     setIsAutoRunning(true);
     setAutoError(null);
-    if (!resume) setInput("");
+    setInput("");
 
-    const stageKeys = STAGE_KEYS;
+    const stageKeys = ["brand", "prd", "srs", "sdd", "ux", "tasks"] as const;
     const { apiKey: key, provider: prov, baseURL: burl, model: mdl } = useApiKeyStore.getState();
 
-    // Market notes are optional; do not repeat market research while resuming.
-    if (!resume && webStatus === "ready" && useWebResearchStore.getState().enabled) setAutoProgress({ current: 0, label: "Riset kompetitor dan pasar" });
+    // ─── PHASE 0: Competitive Analysis ───────────────────────────────────────
+    // AI riset kompetitor & pasar dulu sebelum mulai bikin rencana
+    setAutoProgress({ current: 0, label: "🔍 Riset Kompetitor & Pasar" });
 
     let competitiveContext = "";
-    // Optional web research runs only when its backend is configured and enabled.
-    // Do not spend extra model calls on unsourced competitor guesses.
-    const webReady = webStatus === "ready" && useWebResearchStore.getState().enabled;
-    if (!resume && webReady) try {
+    try {
       const compRes = await fetch("/api/generate", {
         method: "POST",
         headers: {
@@ -324,11 +278,9 @@ export default function ChatPanel() {
         },
         body: JSON.stringify({
           stage: -1,
-          webSearch: useWebResearchStore.getState().enabled,
-          webQuery: `${ideaText.slice(0, 180)} aplikasi serupa kompetitor fitur harga alternatif`,
           prompt: `Kamu adalah Market Research Analyst ahli. Lakukan riset mendalam untuk ide aplikasi berikut: "${ideaText}"
 
-PENTING: Jika bukti hasil pencarian web disediakan oleh server, gunakan hanya sumber tersebut dan sertakan URL yang relevan. Jika tidak ada, jangan mengklaim sudah browsing; tandai hal yang perlu diverifikasi.
+PENTING: Kamu tidak memiliki alat pencarian web langsung pada proses ini. Jangan menyatakan sudah melakukan browsing, jangan mengarang nama atau data kompetitor. Bila informasi tidak pasti, tandai "perlu verifikasi".
 
 Tugasmu (langsung, tanpa basa-basi):
 1. **Identifikasi sampai 3 kompetitor yang kamu ketahui** yang sudah ada di pasar (sebutkan nama aslinya, bukan contoh fiktif)
@@ -338,12 +290,12 @@ Tugasmu (langsung, tanpa basa-basi):
 3. **Unique Selling Proposition (USP)** yang bisa membuat aplikasi ini jauh lebih unggul
 4. **Target market underserved** yang paling potensial
 
-Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jika pencarian belum aktif, jelaskan bahwa ini analisis awal berdasarkan pengetahuan model. Pisahkan asumsi dari fakta yang didukung sumber.`,
+Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasil ini adalah analisis awal dari pengetahuan model, bukan riset web real-time. Pisahkan asumsi dari fakta yang dapat diverifikasi.`,
         }),
       });
 
       if (compRes.ok) {
-        competitiveContext = (await readPlainStream(compRes)).slice(0, 5_000);
+        competitiveContext = await readPlainStream(compRes);
         if (competitiveContext) {
           appendDocument(`\n\n## 🔍 Competitive Analysis\n\n${competitiveContext}`);
           show("✅ Riset kompetitor selesai, mulai generate dokumen...");
@@ -359,98 +311,81 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
     }
 
     // ─── PHASE 1–6: Generate 6 Stage Documents ───────────────────────────────
-    const generatedSummaries: Record<string, string> = resume ? { ...existingSummaries } : {};
-    let generatedCount = resume ? STAGE_KEYS.filter((key) => !!existingSummaries[key]).length : 0;
+    const competitiveCtxBlock = competitiveContext
+      ? `\n\n---\n## KONTEKS RISET KOMPETITOR (gunakan sebagai landasan):\n${competitiveContext}\n---\n\nBerdasarkan riset di atas, pastikan solusi yang kamu buat secara spesifik mengatasi kelemahan kompetitor dan menonjolkan USP yang sudah diidentifikasi.`
+      : "";
+
+    const generatedSummaries: Record<string, string> = {};
+    let generatedCount = 0;
     let failureReason: string | null = null;
 
     for (let i = 0; i < stageKeys.length; i++) {
       const stageKey = stageKeys[i];
-      if (resume && existingSummaries[stageKey]) continue;
       const stageLabel = STAGES[i].label;
       setAutoProgress({ current: i + 1, label: stageLabel });
       setActiveStage(i as StageId);
 
-      // Keep the prompt short; the server adds budgeted previous-stage evidence.
-      const stagePrompt = getStageRequest(i, ideaText);
+      // Build context dari stage sebelumnya secara dinamis agar sistem saling berkesinambungan
+      let contextBlock = "";
+      const stageNames: Record<string, string> = {
+        brand: "Brand & Identity",
+        prd: "Product Requirements Document (PRD)",
+        srs: "System Requirements Specification (SRS)",
+        sdd: "System Design Document (SDD)",
+        ux: "UI/UX Flow Blueprint",
+      };
+      
+      const previousContexts = Object.entries(generatedSummaries)
+        .filter(([, text]) => text && text.trim())
+        .map(([key, text]) => `### ${stageNames[key] || key}\n${text}`)
+        .join("\n\n");
+        
+      if (previousContexts) {
+        contextBlock = `\n\n---\n## REFERENSI DOKUMEN TAHAP SEBELUMNYA (Harus diikuti agar konsisten & berkesinambungan):\n${previousContexts}\n---\n`;
+      }
+
+      let stagePrompt = "";
+      if (i === 0) {
+        stagePrompt = `Kamu adalah Brand Strategist ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}\n\nLangsung buat dokumen **Brand & Identity** final dalam format Markdown. Sertakan: Nama Aplikasi yang unik & memorable (berbeda dari kompetitor), Tagline, Konsep Inti, Positioning statement vs kompetitor, Warna Brand (primary & secondary dengan hex code), Vibe UI, Konsep Logo. Jangan basa-basi.`;
+      } else if (i === 1) {
+        stagePrompt = `Kamu adalah Product Manager ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **PRD** final dalam format Markdown. Sertakan: Core Problem (yang belum diselesaikan kompetitor), Target Audience spesifik, MVP Features (min 5 fitur, prioritaskan fitur diferensiasi dari kompetitor), User Journey step-by-step. Jangan basa-basi.`;
+      } else if (i === 2) {
+        stagePrompt = `Kamu adalah Systems Analyst ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **SRS** final dalam format Markdown. Sertakan: Business Logic (termasuk aturan yang jadi keunggulan vs kompetitor), Edge Cases, Form Validations, User Roles & Permissions, Error Handling. Jangan basa-basi.`;
+      } else if (i === 3) {
+        stagePrompt = `Kamu adalah Software Architect ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **SDD** final dalam format Markdown. Sertakan: Tech Stack modern (frontend, backend, database), Database Schema (tabel & relasi utama), API Architecture (endpoint utama), Third-party Integrations yang mendukung USP. Jangan basa-basi.`;
+      } else if (i === 4) {
+        stagePrompt = `Kamu adalah UX Designer ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **UI/UX Flow** final dalam format Markdown. Sertakan: Screen-by-screen breakdown (fokus pada pain point yang kompetitor gagal address), Modals & Overlays, Navigation Flow, Key Interactions per screen. Jangan basa-basi.`;
+      } else {
+        stagePrompt = `Kamu adalah Agile Project Manager ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **Task Breakdown (Sprint Plan)** final dalam format Markdown. Pecah menjadi: Phase 1 (Setup & Foundation), Phase 2 (Core Features & Differentiators vs kompetitor), Phase 3 (UI Polish & Integration), Phase 4 (Testing & Launch), Future Phases. Tiap task sertakan estimasi complexity (S/M/L). Jangan basa-basi.`;
+      }
 
       try {
-        let fullText = "";
-        let stageRequestError = "";
-        // Single automatic retry for empty responses and transient stream errors.
-        // The second attempt uses less context, which helps smaller AI models.
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            const res = await fetch("/api/generate", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "x-api-key": key,
-                "x-provider": prov,
-                "x-base-url": burl || "",
-                "x-model": mdl,
-              },
-              body: JSON.stringify({
-                stage: i,
-                prompt: attempt === 0 ? stagePrompt : makeCompactStageRequest(i, ideaText),
-                previousStageSummaries: generatedSummaries,
-                projectName: useProjectStore.getState().appName,
-                marketNotes: attempt === 0 ? competitiveContext : "",
-                compactMode: attempt > 0,
-              }),
-            });
-            if (!res.ok) {
-              const body = await res.json().catch(() => ({}));
-              stageRequestError = body.error || `HTTP ${res.status}`;
-              if ([400, 401, 403, 429].includes(res.status)) break;
-              continue;
-            }
-            fullText = await readPlainStream(res);
-            if (fullText) break;
-            stageRequestError = "Provider mengirim respons kosong.";
-          } catch (error) {
-            stageRequestError = error instanceof Error ? error.message : String(error);
-            if (/kuota|rate.?limit|saldo|api key|401|403|429|filter konten|tidak ditemukan|tidak kompatibel/i.test(stageRequestError)) break;
-          }
-          if (attempt === 0) {
-            setAutoProgress({ current: i + 1, label: `${stageLabel} — mencoba ulang dengan konteks ringkas` });
-          }
-        }
-        if (!fullText) {
-          failureReason = `${stageLabel}: ${stageRequestError || "Tidak ada teks dari provider."}`;
+        const res = await fetch("/api/generate", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": key,
+            "x-provider": prov,
+            "x-base-url": burl || "",
+            "x-model": mdl,
+          },
+          body: JSON.stringify({
+            stage: i,
+            prompt: stagePrompt,
+            ...(i === 3 && { previousStageSummaries: generatedSummaries }),
+          }),
+        });
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({ error: res.statusText }));
+          failureReason = `Gagal pada ${stageLabel}: ${errBody.error || res.status}`;
+          show(failureReason, "error");
           break;
         }
 
+        const fullText = await readPlainStream(res);
+
         if (fullText) {
-          const firstPass = assessStageQuality(i, fullText, generatedSummaries);
-          // Limit self-review to one additional call, only for meaningful omissions.
-          if (firstPass.needsRepair) {
-            setAutoProgress({ current: i + 1, label: `${stageLabel} — pemeriksaan kualitas` });
-            try {
-              const repaired = await fetch("/api/generate", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  "x-api-key": key, "x-provider": prov,
-                  "x-base-url": burl || "", "x-model": mdl,
-                },
-                body: JSON.stringify({
-                  stage: i,
-                  prompt: buildRepairRequest(i, ideaText, fullText, firstPass),
-                  previousStageSummaries: generatedSummaries,
-                  projectName: useProjectStore.getState().appName,
-                  marketNotes: competitiveContext,
-                }),
-              });
-              if (repaired.ok) {
-                const candidate = await readPlainStream(repaired);
-                if (candidate && assessStageQuality(i, candidate, generatedSummaries).score >= firstPass.score) fullText = candidate;
-              }
-            } catch {
-              // Keep original content if the optional repair fails.
-            }
-          }
-          const report = assessStageQuality(i, fullText, generatedSummaries);
-          if (report.missing.length) show(`${stageLabel}: periksa ${report.missing.slice(0, 2).join(", ")}.`, "error");
           generatedSummaries[stageKey] = fullText;
           updateStageData(stageKey, "summary", fullText);
           markStageComplete(i as StageId);
@@ -462,6 +397,10 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
             const nameMatch = fullText.match(/(?:nama app(?:likasi)?|app name|project name|nama proyek)[:\s*#*]+([^\n*#]+)/i);
             if (nameMatch) setAppName(nameMatch[1].trim().replace(/[*_`#]/g, "").trim());
           }
+        } else {
+          failureReason = `${stageLabel} menghasilkan respons kosong.`;
+          show(failureReason, "error");
+          break;
         }
       } catch (e) {
         failureReason = `Error pada ${stageLabel}: ${e instanceof Error ? e.message : String(e)}`;
@@ -472,41 +411,15 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
 
     setIsAutoRunning(false);
     setAutoProgress(null);
-    if (generatedCount === stageKeys.length) {
-      setActiveStage(0 as StageId);
-    }
+    setActiveStage(0 as StageId);
     if (generatedCount === stageKeys.length) {
       show("Seluruh 6 tahap selesai. Dokumen siap diperiksa.");
     } else {
       const reason = failureReason || "Generasi berhenti sebelum semua tahap selesai.";
       setAutoError(`${generatedCount}/6 tahap selesai. ${reason}`);
-      show(`Berhenti pada ${generatedCount}/6 tahap. Data tersimpan; gunakan Lanjutkan untuk mencoba tahap berikutnya.`, "error");
+      show(`Proses berhenti pada ${generatedCount}/6 tahap. Data yang berhasil tetap disimpan.`, "error");
     }
   }, [input, apiKey, isAutoRunning, updateStageData, markStageComplete, appendDocument, setAppName, setActiveStage, show]);
-
-  const handleDiagnose = async () => {
-    if (diagnosticBusy || !apiKey) return;
-    setDiagnosticBusy(true);
-    setDiagnosticMessage("");
-    const key = useApiKeyStore.getState();
-    try {
-      const result = await fetch("/api/diagnose", {
-        method: "POST",
-        headers: {
-          "x-api-key": key.apiKey,
-          "x-provider": key.provider,
-          "x-model": key.model,
-          "x-base-url": key.baseURL || "",
-        },
-      });
-      const data: { ok?: boolean; message?: string } = await result.json();
-      setDiagnosticMessage(data.message || (result.ok ? "Tes selesai." : "Gagal menghubungi server."));
-    } catch {
-      setDiagnosticMessage("Tidak bisa menghubungi server. Periksa koneksi internet lalu coba lagi.");
-    } finally {
-      setDiagnosticBusy(false);
-    }
-  };
 
   const noKey = !apiKey;
 
@@ -535,57 +448,7 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
         </div>
       </header>
 
-      <div className="flex items-center justify-between gap-3 border-b border-[#344238] px-4 py-2.5">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-[#dce6d8]">Riset internet</p>
-          <p className="text-[10px] text-[#8da392]">
-            {webStatus === "checking" ? "Memeriksa sambungan pencarian..."
-              : webStatus === "unavailable" ? "Belum tersambung ke Brave Search di Vercel"
-              : "Opsional · pencarian sungguhan dengan sumber"}
-          </p>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={webResearchEnabled}
-          aria-label="Aktifkan riset internet"
-          onClick={() => setWebResearchEnabled(!webResearchEnabled)}
-          disabled={isAutoRunning || isLoading || webStatus !== "ready"}
-          title={webStatus === "unavailable" ? "Tambahkan BRAVE_SEARCH_API_KEY ke Vercel untuk mengaktifkan pencarian." : undefined}
-          className={cn(
-            "flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40",
-            webResearchEnabled
-              ? "border-[#a4c094] bg-[#c3d5a5] text-[#1e3122]"
-              : "border-[#526252] bg-[#26332a] text-[#c2d0be]"
-          )}
-        >
-          {webStatus === "checking" ? "Memeriksa" : webStatus === "unavailable" ? "Belum siap" : webResearchEnabled ? "Web aktif" : "Web mati"}
-        </button>
-      </div>
-
-      {autoError && !isAutoRunning && (
-        <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">
-          <p>{autoError}</p>
-          <button
-            type="button"
-            onClick={() => void handleDiagnose()}
-            disabled={diagnosticBusy || !apiKey}
-            className="mt-2 rounded-md border border-amber-400/40 px-3 py-2 font-medium text-amber-100 disabled:opacity-50"
-          >
-            {diagnosticBusy ? "Memeriksa model..." : "Tes koneksi model"}
-          </button>
-          {diagnosticMessage && <p className="mt-2 text-xs text-amber-100">{diagnosticMessage}</p>}
-        </div>
-      )}
-      {!isAutoRunning && !isLoading && apiKey && completedStages.length < 6 && (completedStages.length > 0 || hasSavedIdea) && (
-        <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-[#53674c] bg-[#2c3a2f] px-3 py-3">
-          <span className="text-xs text-[#d4e3cb]">{completedStages.length === 0 ? "Pembuatan belum berhasil. Coba lagi dari tahap pertama tanpa mengetik ide ulang." : `${completedStages.length}/6 tahap selesai. Lanjutkan tanpa mengulang hasil sebelumnya.`}</span>
-          <button type="button" onClick={() => void handleAutoGenerateAll(true)}
-            className="shrink-0 rounded-lg bg-[#c2d8aa] px-3 py-2 text-xs font-semibold text-[#1c2c21]">
-            {completedStages.length === 0 ? "Coba lagi" : "Lanjutkan"}
-          </button>
-        </div>
-      )}
+      {autoError && !isAutoRunning && <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">{autoError}</div>}
 
       {/* Progress bar saat Auto Generate berjalan */}
       {isAutoRunning && autoProgress && (
@@ -794,7 +657,7 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
               {/* Tombol ⚡ Auto Generate All */}
               <button
                 type="button"
-                onClick={() => void handleAutoGenerateAll(false)}
+                onClick={handleAutoGenerateAll}
                 disabled={isLoading || isAutoRunning || !input.trim()}
                 className="shrink-0 w-9 h-9 rounded-lg bg-[#344431] hover:bg-[#455942] text-[#d3e5b7] flex items-center justify-center disabled:opacity-30 transition-colors"
                 title="⚡ Auto Generate: ketik ide app → generate semua 6 bagian sekaligus"
