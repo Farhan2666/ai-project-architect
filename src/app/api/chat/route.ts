@@ -6,6 +6,7 @@ import { getPipelineSystemPrompt } from "@/utils/pipeline";
 import { buildProjectContext, getSafeSummaries, trimChatHistory } from "@/lib/context-engine";
 import { rateLimit } from "@/lib/rate-limit";
 import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
+import { searchWeb, buildWebEvidence, WebSearchError } from "@/lib/web-research";
 
 type ClientMessage = { role?: string; content?: string; parts?: Array<{ type?: string; text?: string }> };
 
@@ -16,7 +17,7 @@ export async function POST(req: Request) {
     const baseURL = req.headers.get("x-base-url") || undefined;
     const model = req.headers.get("x-model") || "gpt-4o";
 
-    const { messages, stage, previousStageSummaries, projectName } = await req.json();
+    const { messages, stage, previousStageSummaries, projectName, webSearch } = await req.json();
 
     if (!Array.isArray(messages) || messages.length > 150) {
       return Response.json({ error: "Riwayat pesan tidak valid atau terlalu panjang." }, { status: 400 });
@@ -71,9 +72,24 @@ export async function POST(req: Request) {
       summaries,
       maxChars: 7_000,
     });
+    let evidence = "";
+    if (webSearch === true) {
+      const query = isMagicMode
+        ? (lastUserMsg.match(/Ide kasarku:\s*"([^"]+)"/)?.[1] || lastUserMsg)
+        : lastUserMsg;
+      try {
+        evidence = buildWebEvidence(query, await searchWeb(query));
+      } catch (error) {
+        if (error instanceof WebSearchError) {
+          return Response.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
+    }
     const fullSystem = systemPrompt + "\n\n" + projectContext +
+      (webSearch === true ? "\n\n" + evidence : "") +
       "\n\nKONTROL KUALITAS: Bedakan keputusan pengguna, asumsi, dan rekomendasi. " +
-      "Gunakan terminologi dan ID fitur konsisten. Jangan menebak data atau mengklaim browsing. " +
+      "Gunakan terminologi dan ID fitur konsisten. Jangan menebak data atau mengklaim browsing tanpa sumber. " +
       "Jika informasi kurang, tanyakan satu pertanyaan paling penting.";
     const boundedHistory = trimChatHistory(coreMessages, 15_000, 18);
 
