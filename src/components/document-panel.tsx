@@ -331,13 +331,23 @@ export default function DocumentPanel() {
     { key: "cursorrules" as const, label: "Cursor Rules", icon: ".cursor" },
   ];
 
-  const MORE_ACTIONS: Array<{ label: string; icon: typeof Download; action: () => void | Promise<void>; danger?: boolean }> = [
-    { label: "Backup (.fictify)", icon: Download, action: handleBackup },
-    { label: "Restore from file", icon: Upload, action: handleImport },
-    { label: "Restore auto-backup", icon: RefreshCw, action: handleRestoreAutoBackup },
-    { label: "Clear document", icon: Trash2, action: handleClear },
-    { label: "Reset project", icon: RotateCcw, action: handleReset, danger: true },
-  ];
+  const MORE_ACTIONS = [
+    { key: "backup", label: "Backup (.fictify)", icon: Download },
+    { key: "import", label: "Restore from file", icon: Upload },
+    { key: "restore", label: "Restore auto-backup", icon: RefreshCw },
+    { key: "clear", label: "Clear document", icon: Trash2 },
+    { key: "reset", label: "Reset project", icon: RotateCcw, danger: true },
+  ] as const;
+
+  const runMoreAction = (key: (typeof MORE_ACTIONS)[number]["key"]) => {
+    switch (key) {
+      case "backup": handleBackup(); break;
+      case "import": handleImport(); break;
+      case "restore": void handleRestoreAutoBackup(); break;
+      case "clear": handleClear(); break;
+      case "reset": handleReset(); break;
+    }
+  };
 
   return (
     <ErrorBoundary>
@@ -437,7 +447,7 @@ export default function DocumentPanel() {
                             return (
                               <button
                                 key={act.label}
-                                onClick={() => { act.action(); setOpenDropdown(null); }}
+                                onClick={() => { runMoreAction(act.key); setOpenDropdown(null); }}
                                 className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-all duration-200 text-left fade-in ${
                                   act.danger
                                     ? "text-red-400 hover:text-red-300 hover:bg-red-950/30"
