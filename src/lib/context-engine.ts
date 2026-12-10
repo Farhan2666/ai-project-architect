@@ -220,7 +220,7 @@ export function assessStageQuality(stage: number, document: string, previousSumm
   const candidate = clean(document ?? "");
   if (!guide) throw new Error("Tahap tidak valid");
   const passed = guide.required.filter((rule) => rule.pattern.test(candidate)).map((rule) => rule.label);
-  const missing = guide.required.filter((rule) => !rule.pattern.test(candidate)).map((rule) => rule.label);
+  const missing: string[] = guide.required.filter((rule) => !rule.pattern.test(candidate)).map((rule) => rule.label);
   const tooShort = candidate.length < 550;
   const hasStructure = /^#{1,3}\s+\S/m.test(candidate);
   const summaries = normaliseSummaries(previousSummaries);
