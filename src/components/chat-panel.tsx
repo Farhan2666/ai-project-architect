@@ -11,6 +11,7 @@ import { useProjectStore, STAGES, type StageId } from "@/store/project";
 import { Send, Loader2, Key, ChevronRight, Mic, MicOff, Sparkles, Zap } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { useWebResearchStore } from "@/store/web-research";
+import { makeCompactStageRequest } from "@/lib/generation-resilience";
 import { assessStageQuality, buildRepairRequest, getStageRequest, compactEvidence, STAGE_KEYS } from "@/lib/context-engine";
 
 function getMessageDisplayContent(m: UIMessage): string {
@@ -366,10 +367,10 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
               },
               body: JSON.stringify({
                 stage: i,
-                prompt: stagePrompt,
+                prompt: attempt === 0 ? stagePrompt : makeCompactStageRequest(i, ideaText),
                 previousStageSummaries: generatedSummaries,
                 projectName: useProjectStore.getState().appName,
-                marketNotes: competitiveContext,
+                marketNotes: attempt === 0 ? competitiveContext : "",
                 compactMode: attempt > 0,
               }),
             });
@@ -384,7 +385,7 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
             stageRequestError = "Provider mengirim respons kosong.";
           } catch (error) {
             stageRequestError = error instanceof Error ? error.message : String(error);
-            if (/kuota|rate.?limit|api key|401|403|429/i.test(stageRequestError)) break;
+            if (/kuota|rate.?limit|saldo|api key|401|403|429|filter konten|tidak ditemukan|tidak kompatibel/i.test(stageRequestError)) break;
           }
           if (attempt === 0) {
             setAutoProgress({ current: i + 1, label: `${stageLabel} — mencoba ulang dengan konteks ringkas` });
@@ -392,7 +393,6 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
         }
         if (!fullText) {
           failureReason = `${stageLabel}: ${stageRequestError || "Tidak ada teks dari provider."}`;
-          show(failureReason, "error");
           break;
         }
 
@@ -438,10 +438,6 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
             const nameMatch = fullText.match(/(?:nama app(?:likasi)?|app name|project name|nama proyek)[:\s*#*]+([^\n*#]+)/i);
             if (nameMatch) setAppName(nameMatch[1].trim().replace(/[*_`#]/g, "").trim());
           }
-        } else {
-          failureReason = `${stageLabel} menghasilkan respons kosong.`;
-          show(failureReason, "error");
-          break;
         }
       } catch (e) {
         failureReason = `Error pada ${stageLabel}: ${e instanceof Error ? e.message : String(e)}`;
@@ -460,7 +456,7 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
     } else {
       const reason = failureReason || "Generasi berhenti sebelum semua tahap selesai.";
       setAutoError(`${generatedCount}/6 tahap selesai. ${reason}`);
-      show(`Proses berhenti pada ${generatedCount}/6 tahap. Data yang berhasil tetap disimpan.`, "error");
+      show(`Berhenti pada ${generatedCount}/6 tahap. Data tersimpan; gunakan Lanjutkan untuk mencoba tahap berikutnya.`, "error");
     }
   }, [input, apiKey, isAutoRunning, updateStageData, markStageComplete, appendDocument, setAppName, setActiveStage, show]);
 
