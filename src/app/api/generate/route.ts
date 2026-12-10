@@ -18,7 +18,10 @@ export async function POST(req: Request) {
 
     const { prompt, stage, previousStageSummaries } = await req.json();
 
-    if (!prompt || typeof prompt !== "string") {
+    if (stage !== undefined && (!Number.isInteger(stage) || stage < -1 || stage > 5)) {
+      return Response.json({ error: "Stage tidak valid" }, { status: 400 });
+    }
+    if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 100_000) {
       return new Response(JSON.stringify({ error: "Prompt diperlukan" }), {
         status: 400,
         headers: { "Content-Type": "application/json" },
