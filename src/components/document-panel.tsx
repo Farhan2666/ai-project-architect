@@ -351,7 +351,7 @@ export default function DocumentPanel() {
                 <span className="truncate leading-tight">Blueprint <span className="font-normal opacity-60">/ Dokumen</span></span>
               </h2>
               <p className="text-[10px] md:text-[11px] text-[#627266] truncate leading-tight">
-                Stage {activeStage + 1}/6: <span className="text-purple-300/60">{stageInfo.label}</span>
+                Tahap {activeStage + 1}/6: <span className="text-[#466c49]">{stageInfo.label}</span>
                 {lastBackup && <span className="ml-1.5 opacity-50 hidden md:inline">Auto-saved</span>}
               </p>
             </div>
@@ -378,19 +378,19 @@ export default function DocumentPanel() {
                     </button>
 
                     {/* Backup/Restore — desktop only */}
-                    <button onClick={handleBackup} className="hidden md:flex p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Backup (.fictify)">
+                    <button onClick={handleBackup} className="hidden md:flex p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Backup (.fictify)">
                       <Download className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleImport} className="hidden md:flex p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Restore from backup">
+                    <button onClick={handleImport} className="hidden md:flex p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Restore from backup">
                       <Upload className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleRestoreAutoBackup} className="hidden md:flex p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Restore auto-backup">
+                    <button onClick={handleRestoreAutoBackup} className="hidden md:flex p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Restore auto-backup">
                       <RefreshCw className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleClear} className="hidden md:flex p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Clear document">
+                    <button onClick={handleClear} className="hidden md:flex p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Clear document">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleReset} className="hidden md:flex p-1.5 rounded-lg bg-red-950/50 hover:bg-red-950/70 text-red-400 hover:text-red-300 transition-colors shrink-0" title="Reset seluruh project">
+                    <button onClick={handleReset} className="hidden md:flex p-2 rounded-lg bg-[#f4e4e0] hover:bg-[#edd3cb] text-[#a13c33] transition-colors shrink-0" title="Reset seluruh project">
                       <RotateCcw className="w-3.5 h-3.5" />
                     </button>
 
@@ -478,6 +478,8 @@ export default function DocumentPanel() {
                     : "bg-[#e4e7db] text-[#7d8b7a] hover:bg-[#d8e2d2]"
                 )}
                 title={s.label}
+                aria-label={`Tahap ${s.id + 1}: ${s.label}`}
+                aria-current={activeStage === s.id ? "step" : undefined}
               >
                 {s.id + 1}
               </button>
@@ -488,11 +490,11 @@ export default function DocumentPanel() {
         <input ref={importRef} type="file" accept=".fictify,.json" onChange={handleFileChange} className="hidden" />
 
           <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-7 bg-[#e9e7de]">
-          {!apiKey ? (
+          {!apiKey && !hasData ? (
             <div className="flex items-center justify-center h-full fade-in">
               <div className="text-center">
-                <div className="w-12 h-12 mx-auto mb-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center float-animation">
-                  <FileText className="w-6 h-6 text-white/20" />
+                <div className="w-12 h-12 mx-auto mb-3 rounded-xl bg-[#dce4d5] border border-[#c1d1b8] flex items-center justify-center">
+                  <FileText className="w-6 h-6 text-[#587558]" />
                 </div>
                 <p className="text-sm text-[#6e7d71]">Atur API Key untuk memulai.</p>
               </div>
