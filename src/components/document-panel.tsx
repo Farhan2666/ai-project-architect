@@ -85,7 +85,6 @@ export default function DocumentPanel() {
   const [editText, setEditText] = useState("");
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
-  const pdfRef = useRef<HTMLIFrameElement>(null);
 
   const hasData = Object.values(stages).some((s) => Object.keys(s).length > 0) || docContent.length > 0;
 
@@ -110,7 +109,7 @@ export default function DocumentPanel() {
     if (savedBackup) {
       try {
         const parsed = JSON.parse(savedBackup);
-        setLastBackup(parsed.backedUpAt || null);
+        queueMicrotask(() => setLastBackup(parsed.backedUpAt || null));
       } catch {
         // ignore
       }
@@ -332,7 +331,7 @@ export default function DocumentPanel() {
     { key: "cursorrules" as const, label: "Cursor Rules", icon: ".cursor" },
   ];
 
-  const MORE_ACTIONS = [
+  const MORE_ACTIONS: Array<{ label: string; icon: typeof Download; action: () => void | Promise<void>; danger?: boolean }> = [
     { label: "Backup (.fictify)", icon: Download, action: handleBackup },
     { label: "Restore from file", icon: Upload, action: handleImport },
     { label: "Restore auto-backup", icon: RefreshCw, action: handleRestoreAutoBackup },
@@ -440,7 +439,7 @@ export default function DocumentPanel() {
                                 key={act.label}
                                 onClick={() => { act.action(); setOpenDropdown(null); }}
                                 className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-all duration-200 text-left fade-in ${
-                                  (act as any).danger
+                                  act.danger
                                     ? "text-red-400 hover:text-red-300 hover:bg-red-950/30"
                                     : "text-[#39523b] hover:bg-[#e4ede0]"
                                 }`}
