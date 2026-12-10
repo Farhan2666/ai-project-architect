@@ -32,7 +32,7 @@ function autoBackup() {
   }
 }
 
-function restoreFromAutoBackup(): boolean {
+async function restoreFromAutoBackup(): Promise<boolean> {
   try {
     const raw = localStorage.getItem(BACKUP_KEY);
     if (!raw) return false;
@@ -46,7 +46,7 @@ function restoreFromAutoBackup(): boolean {
       completedStages: (data.completedStages || []) as unknown as StageId[],
       activeStage: (data.activeStage ?? 0) as StageId,
     });
-    void setDocumentData(data.document || "");
+    await setDocumentData(data.document || "");
     return true;
   } catch {
     return false;
@@ -230,11 +230,11 @@ export default function DocumentPanel() {
     importRef.current?.click();
   };
 
-  const handleRestoreAutoBackup = () => {
-    const success = restoreFromAutoBackup();
+  const handleRestoreAutoBackup = async () => {
+    const success = await restoreFromAutoBackup();
     if (success) {
       show("Auto-backup restored!");
-      setTimeout(() => window.location.reload(), 500);
+      // Zustand already updates all subscribed components; do not reload during persistence.
     } else {
       show("No auto-backup found", "error");
     }
@@ -244,7 +244,7 @@ export default function DocumentPanel() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
         const text = evt.target?.result as string;
         const data = JSON.parse(text);
@@ -259,9 +259,8 @@ export default function DocumentPanel() {
           completedStages: (data.completedStages || []) as unknown as StageId[],
           activeStage: (data.activeStage ?? 0) as StageId,
         });
-        void setDocumentData(data.document || "");
-        show("Backup restored! Reloading...");
-        setTimeout(() => window.location.reload(), 800);
+        await setDocumentData(data.document || "");
+        show("Backup berhasil dipulihkan.");
       } catch {
         show("Failed to parse backup file", "error");
       }
