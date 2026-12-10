@@ -1,4 +1,5 @@
-const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_ITERATIONS = 310_000;
+const LEGACY_PBKDF2_ITERATIONS = 100_000;
 const SALT_LENGTH = 16;
 const IV_LENGTH = 12;
 const KEY_LENGTH = 256;
@@ -28,6 +29,7 @@ function buf2str(buf: ArrayBuffer): string {
 async function deriveKey(
   pin: string,
   salt: Uint8Array,
+  iterations: number,
 ): Promise<CryptoKey> {
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
@@ -41,7 +43,7 @@ async function deriveKey(
     {
       name: "PBKDF2",
       salt: salt as BufferSource,
-      iterations: PBKDF2_ITERATIONS,
+      iterations,
       hash: "SHA-256",
     },
     keyMaterial,
@@ -57,7 +59,7 @@ export async function encryptApiKey(
 ): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(SALT_LENGTH));
   const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
-  const key = await deriveKey(pin, salt);
+  const key = await deriveKey(pin, salt, PBKDF2_ITERATIONS);
 
   const encrypted = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv: iv as BufferSource },
@@ -69,14 +71,15 @@ export async function encryptApiKey(
   const ivHex = buf2hex(iv.buffer);
   const dataHex = buf2hex(encrypted);
 
-  return `${saltHex}:${ivHex}:${dataHex}`;
+  return `v2:${saltHex}:${ivHex}:${dataHex}`;
 }
 
 export async function decryptApiKey(
   pin: string,
   encoded: string,
 ): Promise<string> {
-  const parts = encoded.split(":");
+  const isV2 = encoded.startsWith("v2:");
+  const parts = (isV2 ? encoded.slice(3) : encoded).split(":");
   if (parts.length !== 3) throw new Error("Invalid encrypted format");
 
   const [saltHex, ivHex, dataHex] = parts;
@@ -84,7 +87,7 @@ export async function decryptApiKey(
   const iv = new Uint8Array(hex2buf(ivHex));
   const data = hex2buf(dataHex);
 
-  const key = await deriveKey(pin, salt);
+  const key = await deriveKey(pin, salt, isV2 ? PBKDF2_ITERATIONS : LEGACY_PBKDF2_ITERATIONS);
 
   const decrypted = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: iv as BufferSource },
