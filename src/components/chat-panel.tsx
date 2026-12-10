@@ -262,6 +262,7 @@ export default function ChatPanel() {
     const ideaText = input.trim();
     if (!ideaText || !apiKey || isAutoRunning) return;
 
+    if (useProjectStore.getState().document.trim() && !window.confirm("Dokumen lama sudah ada. Auto Generate akan menambahkan konten baru ke dokumen tersebut. Lanjutkan?")) return;
     setIsAutoRunning(true);
     setAutoError(null);
     setInput("");
@@ -431,7 +432,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
 
   return (
     <div className={cn("flex flex-col h-full max-md:pb-14", isLoading && "shimmer-border")}>
-      <header className="border-b border-white/10 p-4">
+      <header className="border-b border-[#3b493e] p-4 md:p-5">
         <div className="flex items-center justify-between">
           <div className="min-w-0">
             <h1 className="text-lg font-semibold text-white/90 truncate flex items-center gap-2">
@@ -460,8 +461,8 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
       {isAutoRunning && autoProgress && (
         <div className="px-4 py-2 border-b border-white/5 bg-yellow-500/5">
           <div className="flex items-center gap-2 mb-1">
-            <Zap className="w-3 h-3 text-yellow-400 animate-pulse" />
-            <span className="text-xs text-yellow-300 font-medium">
+            <Zap className="w-3 h-3 text-[#c9dcb6] animate-pulse" />
+            <span className="text-xs text-[#c9dcb6] font-medium">
               {autoProgress.current === 0
                 ? `⟳ ${autoProgress.label}`
                 : `Auto Generate ${autoProgress.current}/6: ${autoProgress.label}`}
@@ -474,8 +475,8 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             <div
               className={`h-full rounded-full transition-all duration-500 ${
                 autoProgress.current === 0
-                  ? "bg-gradient-to-r from-blue-500 to-cyan-400 animate-pulse w-1/4"
-                  : "bg-gradient-to-r from-yellow-500 to-purple-500"
+                  ? "bg-[#a9c89b] animate-pulse w-1/4"
+                  : "bg-[#a9c89b]"
               }`}
               style={autoProgress.current > 0 ? { width: `${(autoProgress.current / 6) * 100}%` } : {}}
             />
@@ -490,7 +491,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             className="flex flex-col items-center gap-3 text-white/50 hover:text-white/80 transition-colors"
           >
             <Key className="w-10 h-10" />
-            <p className="text-sm font-medium">Set your API Key to start</p>
+            <p className="text-sm font-medium">Hubungkan API Key untuk memulai</p>
           </button>
         </div>
       ) : (
@@ -504,15 +505,15 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
                   </div>
                   <p className="text-xl font-semibold tracking-tight text-[#e8edde] mb-2">{stageInfo.label}</p>
                   <p className="text-xs text-white/40 leading-relaxed">
-                    {activeStage === 0 && "Let's define your app's brand and identity."}
-                    {activeStage === 1 && "Let's define the product requirements."}
-                    {activeStage === 2 && "Let's define system requirements."}
-                    {activeStage === 3 && "Let's design the system architecture."}
-                    {activeStage === 4 && "Let's map out the user experience."}
-                    {activeStage === 5 && "Let's break down tasks into sprints."}
+                    {activeStage === 0 && "Tentukan identitas dan arah visual produkmu."}
+                    {activeStage === 1 && "Susun masalah pengguna dan kebutuhan produk."}
+                    {activeStage === 2 && "Rinci perilaku sistem dan aturan bisnis."}
+                    {activeStage === 3 && "Rancang arsitektur yang siap diimplementasikan."}
+                    {activeStage === 4 && "Petakan alur dan interaksi setiap layar."}
+                    {activeStage === 5 && "Pecah rancangan menjadi pekerjaan yang jelas."}
                   </p>
                   <p className="text-xs text-[#b7c7ae] mt-5" style={{ animationDelay: "0.2s" }}>
-                    💡 Ketik ide app kamu lalu klik ⚡ untuk auto-generate semua 6 bagian sekaligus
+                    Mulai dengan ide singkat, atau pilih Auto Generate untuk menyusun keenam tahap.
                   </p>
                 </div>
               </div>
@@ -521,8 +522,8 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             {isAutoRunning && (
               <div className="flex items-center justify-center h-full fade-in">
                 <div className="text-center glass-panel rounded-2xl px-8 py-6">
-                  <div className="w-14 h-14 mx-auto mb-3 rounded-xl bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-center">
-                    <Zap className="w-7 h-7 text-yellow-400 animate-pulse" />
+                  <div className="w-14 h-14 mx-auto mb-3 rounded-xl bg-[#344537] border border-[#586b55] flex items-center justify-center">
+                    <Zap className="w-7 h-7 text-[#c9dcb6] animate-pulse" />
                   </div>
                   <p className="text-sm text-white/80 font-medium">Sedang generate semua bagian...</p>
                   <p className="text-xs text-white/40 mt-1">
@@ -535,9 +536,9 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
                           key={i}
                           className={`w-2 h-2 rounded-full transition-all duration-300 ${
                             i < autoProgress.current
-                              ? "bg-purple-500 scale-100"
+                              ? "bg-[#bfd8a6] scale-100"
                               : i === autoProgress.current
-                              ? "bg-yellow-400 scale-125 dot-bounce"
+                              ? "bg-[#d7e7c3] scale-125 dot-bounce"
                               : "bg-white/10 scale-75"
                           }`}
                         />
@@ -553,10 +554,10 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
               .map((m, idx) => (
                 <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"} message-enter`} style={{ animationDelay: `${Math.min(idx * 0.05, 0.3)}s` }}>
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
                       m.role === "user"
-                        ? "bg-gradient-to-br from-purple-600/50 to-purple-700/40 backdrop-blur-sm text-white/90 border border-purple-400/20 shadow-lg shadow-purple-950/20"
-                        : "bg-white/5 text-white/80 border border-white/5 hover:border-white/10 transition-colors"
+                        ? "bg-[#344537] text-[#f0f5e9] border border-[#566c58]"
+                        : "bg-[#25322a] text-[#e2e8df] border border-[#38483b]"
                     }`}
                   >
                     <article className="prose prose-sm prose-invert max-w-none break-words">
@@ -570,11 +571,11 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
 
             {isLoading && (
               <div className="flex justify-start message-enter">
-                <div className="bg-white/5 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-sm text-white/50 border border-white/5">
+                <div className="bg-[#25322a] rounded-xl px-4 py-3 flex items-center gap-2.5 text-sm text-white/50 border border-white/5">
                   <div className="flex gap-1">
-                    <div className="w-1.5 h-1.5 rounded-full bg-purple-400 dot-bounce" style={{ animationDelay: "0s" }} />
-                    <div className="w-1.5 h-1.5 rounded-full bg-purple-400 dot-bounce" style={{ animationDelay: "0.15s" }} />
-                    <div className="w-1.5 h-1.5 rounded-full bg-purple-400 dot-bounce" style={{ animationDelay: "0.3s" }} />
+                    <div className="w-1.5 h-1.5 rounded-full bg-[#c2d8ad] dot-bounce" style={{ animationDelay: "0s" }} />
+                    <div className="w-1.5 h-1.5 rounded-full bg-[#c2d8ad] dot-bounce" style={{ animationDelay: "0.15s" }} />
+                    <div className="w-1.5 h-1.5 rounded-full bg-[#c2d8ad] dot-bounce" style={{ animationDelay: "0.3s" }} />
                   </div>
                   <span className="text-xs">Thinking...</span>
                 </div>
@@ -585,7 +586,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
           </div>
 
           {error && (
-            <div className="mx-4 mb-2 px-4 py-2 bg-red-950/60 backdrop-blur-sm border border-red-500/20 text-red-300 text-xs rounded-xl flex items-center justify-between gap-2">
+            <div className="mx-4 mb-2 px-4 py-2 bg-red-950/50 border border-red-500/20 text-red-300 text-xs rounded-xl flex items-center justify-between gap-2">
               <span className="flex-1 truncate">{error.message}</span>
               <button
                 onClick={() => regenerate()}
