@@ -107,13 +107,7 @@ export default function ChatPanel() {
   const stageInfo = STAGES[activeStage];
   const suggestions = STAGE_SUGGESTIONS[activeStage];
 
-  const stageRef = useRef(activeStage);
   const isLoadingRef = useRef(false);
-  const stageInfoRef = useRef(stageInfo);
-  useEffect(() => {
-    stageRef.current = activeStage;
-    stageInfoRef.current = stageInfo;
-  }, [activeStage, stageInfo]);
 
   // BUG FIX #1: kirim `stage` di body agar server pakai system prompt yang benar
   const { messages, sendMessage, regenerate, status, error } = useChat({
@@ -130,7 +124,7 @@ export default function ChatPanel() {
         };
       },
       body: () => {
-        const currentStage = stageRef.current;
+        const currentStage = useProjectStore.getState().activeStage;
         const body: Record<string, unknown> = { stage: currentStage };
         // Kirim summary stage sebelumnya saat di stage 5 (Task Breakdown)
         if (currentStage === 5) {
@@ -146,8 +140,8 @@ export default function ChatPanel() {
       },
     }),
     onFinish: (result) => {
-      const s = stageRef.current;
-      const info = stageInfoRef.current;
+      const s = useProjectStore.getState().activeStage;
+      const info = STAGES[s];
       const stageKey = ["brand", "prd", "srs", "sdd", "ux", "tasks"][s];
       const text = result.message.parts
         .filter((part) => part.type === "text")
