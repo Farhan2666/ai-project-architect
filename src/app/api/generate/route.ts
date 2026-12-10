@@ -4,7 +4,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { getPipelineSystemPrompt } from "@/utils/pipeline";
 import { rateLimit } from "@/lib/rate-limit";
-import { getProviderConfig } from "@/lib/provider-registry";
+import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
 
 // Endpoint khusus untuk Auto Generate All
 // Menggunakan toTextStreamResponse() sehingga client bisa baca plain text
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
       });
     }
 
-    const config = getProviderConfig(provider as any);
+    const config = getProviderConfig(provider as AIProvider);
     const effectiveBaseURL = baseURL || config.baseURL || undefined;
     const modelName = model || config.defaultModel;
 
