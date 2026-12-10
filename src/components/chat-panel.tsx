@@ -483,6 +483,30 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
     }
   }, [input, apiKey, isAutoRunning, updateStageData, markStageComplete, appendDocument, setAppName, setActiveStage, show]);
 
+  const handleDiagnose = async () => {
+    if (diagnosticBusy || !apiKey) return;
+    setDiagnosticBusy(true);
+    setDiagnosticMessage("");
+    const key = useApiKeyStore.getState();
+    try {
+      const result = await fetch("/api/diagnose", {
+        method: "POST",
+        headers: {
+          "x-api-key": key.apiKey,
+          "x-provider": key.provider,
+          "x-model": key.model,
+          "x-base-url": key.baseURL || "",
+        },
+      });
+      const data: { ok?: boolean; message?: string } = await result.json();
+      setDiagnosticMessage(data.message || (result.ok ? "Tes selesai." : "Gagal menghubungi server."));
+    } catch {
+      setDiagnosticMessage("Tidak bisa menghubungi server. Periksa koneksi internet lalu coba lagi.");
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  };
+
   const noKey = !apiKey;
 
   return (
@@ -538,7 +562,20 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
         </button>
       </div>
 
-      {autoError && !isAutoRunning && <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">{autoError}</div>}
+      {autoError && !isAutoRunning && (
+        <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">
+          <p>{autoError}</p>
+          <button
+            type="button"
+            onClick={() => void handleDiagnose()}
+            disabled={diagnosticBusy || !apiKey}
+            className="mt-2 rounded-md border border-amber-400/40 px-3 py-2 font-medium text-amber-100 disabled:opacity-50"
+          >
+            {diagnosticBusy ? "Memeriksa model..." : "Tes koneksi model"}
+          </button>
+          {diagnosticMessage && <p className="mt-2 text-xs text-amber-100">{diagnosticMessage}</p>}
+        </div>
+      )}
       {!isAutoRunning && !isLoading && apiKey && completedStages.length > 0 && completedStages.length < 6 && (
         <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-[#53674c] bg-[#2c3a2f] px-3 py-3">
           <span className="text-xs text-[#d4e3cb]">{completedStages.length}/6 tahap selesai. Lanjutkan tanpa mengulang hasil sebelumnya.</span>
