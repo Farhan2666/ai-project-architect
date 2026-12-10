@@ -52,6 +52,7 @@ export const useApiKeyStore = create<ApiKeyState>((set, get) => ({
     const url = baseURL ?? info.baseURL;
     const mdl = model ?? info.defaultModel;
 
+    if (pin.length < 8) throw new Error("Kata sandi minimal 8 karakter.");
     const encrypted = await encryptApiKey(pin, key);
     localStorage.setItem(STORAGE_KEY, encrypted);
     localStorage.setItem(STORAGE_PROVIDER_KEY, provider);
