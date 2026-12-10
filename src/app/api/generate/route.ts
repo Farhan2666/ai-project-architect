@@ -6,6 +6,7 @@ import { getPipelineSystemPrompt } from "@/utils/pipeline";
 import { buildProjectContext, getSafeSummaries } from "@/lib/context-engine";
 import { rateLimit } from "@/lib/rate-limit";
 import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
+import { searchWeb, buildWebEvidence, WebSearchError } from "@/lib/web-research";
 
 // This endpoint deliberately streams visible errors as a final marker.
 // The provider may fail *after* HTTP 200; a raw toTextStreamResponse can appear empty.
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
     const baseURL = req.headers.get("x-base-url") || undefined;
     const model = req.headers.get("x-model") || "gpt-4o";
 
-    const { prompt, stage, previousStageSummaries, projectName, marketNotes, compactMode } = await req.json();
+    const { prompt, stage, previousStageSummaries, projectName, marketNotes, compactMode, webSearch } = await req.json();
 
     if (stage !== undefined && (!Number.isInteger(stage) || stage < -1 || stage > 5)) {
       return Response.json({ error: "Stage tidak valid" }, { status: 400 });
@@ -64,9 +65,22 @@ export async function POST(req: Request) {
     // Gunakan isMagicMode = true agar AI langsung menghasilkan dokumen final tanpa interaksi
     const stageIndex = typeof stage === "number" ? stage : 0;
     const summaries = getSafeSummaries(previousStageSummaries);
+    let evidence = "";
+    if (webSearch === true && stageIndex === -1) {
+      try {
+        const query = prompt.slice(0, 230);
+        evidence = buildWebEvidence(query, await searchWeb(query));
+      } catch (error) {
+        if (error instanceof WebSearchError) {
+          return Response.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
+    }
     const systemPrompt = getPipelineSystemPrompt(stageIndex, true, summaries) +
+      (evidence ? "\n\n" + evidence : "") +
       (stageIndex === -1
-        ? "\n\nTidak ada alat browsing di endpoint ini. Jangan mengarang kompetitor atau angka pasar; tandai asumsi dan hal yang perlu diverifikasi."
+        ? (webSearch === true ? "\n\nGunakan hasil pencarian web yang disediakan sebagai data sumber dengan URL asli. Jangan mengarang fakta di luar cuplikan. Sertakan bagian Sumber (tautan Markdown)." : "\n\nTidak ada alat browsing di endpoint ini. Jangan mengarang kompetitor atau angka pasar; tandai asumsi dan hal yang perlu diverifikasi.")
         : "\n\n" + buildProjectContext({
             stage: stageIndex,
             summaries,
