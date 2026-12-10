@@ -7,9 +7,18 @@ import { buildProjectContext, getSafeSummaries } from "@/lib/context-engine";
 import { rateLimit } from "@/lib/rate-limit";
 import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
 
-// Endpoint khusus untuk Auto Generate All
-// Menggunakan toTextStreamResponse() sehingga client bisa baca plain text
-// (lebih simpel dari toUIMessageStreamResponse yang butuh parsing protokol khusus)
+// This endpoint deliberately streams visible errors as a final marker.
+// The provider may fail *after* HTTP 200; a raw toTextStreamResponse can appear empty.
+const STREAM_ERROR = "[[APA_GENERATION_ERROR]]";
+
+function publicError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/rate.?limit|too many requests|quota|429/i.test(message)) return "Batas permintaan atau kuota provider AI tercapai. Coba lagi setelah batasnya pulih.";
+  if (/context.length|maximum context|token.limit|too many tokens|input.tokens|prompt is too long/i.test(message)) return "Konteks terlalu panjang untuk model AI. Coba ulang dengan konteks ringkas.";
+  if (/unauthorized|invalid.api.key|authentication|401|403/i.test(message)) return "API Key tidak valid atau provider menolak akses.";
+  if (/timeout|timed.out|network|connection|fetch failed/i.test(message)) return "Koneksi ke provider terputus atau waktu habis.";
+  return "Model AI tidak mengirim hasil. Periksa kuota, kompatibilitas model, atau coba lagi.";
+}
 export async function POST(req: Request) {
   try {
     const apiKey = req.headers.get("x-api-key") || "";
@@ -17,7 +26,7 @@ export async function POST(req: Request) {
     const baseURL = req.headers.get("x-base-url") || undefined;
     const model = req.headers.get("x-model") || "gpt-4o";
 
-    const { prompt, stage, previousStageSummaries, projectName, marketNotes } = await req.json();
+    const { prompt, stage, previousStageSummaries, projectName, marketNotes, compactMode } = await req.json();
 
     if (stage !== undefined && (!Number.isInteger(stage) || stage < -1 || stage > 5)) {
       return Response.json({ error: "Stage tidak valid" }, { status: 400 });
@@ -63,7 +72,7 @@ export async function POST(req: Request) {
             summaries,
             appName: typeof projectName === "string" ? projectName.slice(0, 120) : "",
             marketNotes: typeof marketNotes === "string" ? marketNotes.slice(0, 2_000) : "",
-            maxChars: 7_000,
+            maxChars: compactMode === true ? 1_700 : 7_000,
           }) +
           "\n\nPemeriksaan kualitas internal: pastikan setiap bagian spesifik, konsisten dengan tahap sebelumnya, punya contoh konkret dan ID yang stabil. " +
           "Jangan mengubah keputusan yang telah ditetapkan tanpa alasan; bedakan fakta dan asumsi.");
@@ -86,15 +95,43 @@ export async function POST(req: Request) {
       messages: [{ role: "user", content: prompt }],
     });
 
-    // Gunakan toTextStreamResponse() → plain text stream, mudah dibaca client
-    const response = result.toTextStreamResponse();
-    const headers = new Headers(response.headers);
-    headers.set("X-RateLimit-Remaining", String(remaining));
+    // Forward text while preserving provider errors that occur mid-stream.
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let receivedText = false;
+        let failed = false;
+        try {
+          for await (const part of result.fullStream) {
+            if (part.type === "text-delta") {
+              if (part.text) {
+                receivedText = true;
+                controller.enqueue(encoder.encode(part.text));
+              }
+            } else if (part.type === "error") {
+              failed = true;
+              controller.enqueue(encoder.encode("\n" + STREAM_ERROR + publicError(part.error)));
+              break;
+            }
+          }
+          if (!receivedText && !failed) {
+            controller.enqueue(encoder.encode("\n" + STREAM_ERROR + "Provider mengembalikan respons kosong. Coba model lain atau ulangi tahap ini."));
+          }
+        } catch (error) {
+          console.error("Generation stream failure:", error instanceof Error ? error.name : "Unknown");
+          controller.enqueue(encoder.encode("\n" + STREAM_ERROR + publicError(error)));
+        } finally {
+          controller.close();
+        }
+      },
+    });
 
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
+    return new Response(body, {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-RateLimit-Remaining": String(remaining),
+      },
     });
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "Unknown error";

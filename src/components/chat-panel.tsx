@@ -70,8 +70,7 @@ interface SpeechRecognitionAlternative {
   confidence: number;
 }
 
-// Helper: baca plain text stream dari /api/generate
-// /api/generate menggunakan toTextStreamResponse() sehingga response adalah plain text
+// Detect provider errors that may happen after a successful HTTP 200.
 async function readPlainStream(res: Response): Promise<string> {
   const reader = res.body?.getReader();
   if (!reader) return "";
@@ -85,13 +84,21 @@ async function readPlainStream(res: Response): Promise<string> {
   }
   // Flush decoder
   fullText += decoder.decode();
+  const marker = "[[APA_GENERATION_ERROR]]";
+  const errorAt = fullText.indexOf(marker);
+  if (errorAt !== -1) {
+    const detail = fullText.slice(errorAt + marker.length).trim();
+    throw new Error(detail || "Provider AI gagal saat mengirim respons.");
+  }
   return fullText.trim();
 }
+
+const IDEA_STORAGE_KEY = "ai-project-architect-last-idea";
 
 export default function ChatPanel() {
   const { apiKey, provider, openModal } = useApiKeyStore();
   const store = useProjectStore();
-  const { activeStage, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
+  const { activeStage, completedStages, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
   const { show } = useToast();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -249,24 +256,35 @@ export default function ChatPanel() {
     setInput("");
   };
 
-  const handleAutoGenerateAll = useCallback(async () => {
-    const ideaText = input.trim();
+  const handleAutoGenerateAll = useCallback(async (resume = false) => {
+    const project = useProjectStore.getState();
+    const existingSummaries = Object.fromEntries(
+      STAGE_KEYS.filter((key) => !!project.stages[key]?.summary)
+        .map((key) => [key, project.stages[key].summary])
+    ) as Record<string, string>;
+    // Older projects never stored their original idea. Recover the most useful
+    // available brief rather than forcing the user to repeat five successful stages.
+    const ideaText = resume
+      ? (localStorage.getItem(IDEA_STORAGE_KEY) ||
+          existingSummaries.prd?.slice(0, 2_000) ||
+          existingSummaries.brand?.slice(0, 2_000) || project.appName)
+      : input.trim();
     if (!ideaText || !apiKey || isAutoRunning) return;
 
-    if (useProjectStore.getState().document.trim() && !window.confirm("Dokumen lama sudah ada. Auto Generate akan menambahkan konten baru ke dokumen tersebut. Lanjutkan?")) return;
+    if (!resume && project.document.trim() && !window.confirm("Dokumen lama sudah ada. Auto Generate akan menambahkan konten baru ke dokumen tersebut. Lanjutkan?")) return;
+    if (!resume) localStorage.setItem(IDEA_STORAGE_KEY, ideaText.slice(0, 8_000));
     setIsAutoRunning(true);
     setAutoError(null);
-    setInput("");
+    if (!resume) setInput("");
 
     const stageKeys = STAGE_KEYS;
     const { apiKey: key, provider: prov, baseURL: burl, model: mdl } = useApiKeyStore.getState();
 
-    // ─── PHASE 0: Competitive Analysis ───────────────────────────────────────
-    // AI riset kompetitor & pasar dulu sebelum mulai bikin rencana
-    setAutoProgress({ current: 0, label: "🔍 Riset Kompetitor & Pasar" });
+    // Market notes are optional; do not repeat market research while resuming.
+    if (!resume) setAutoProgress({ current: 0, label: "🔍 Riset Kompetitor & Pasar" });
 
     let competitiveContext = "";
-    try {
+    if (!resume) try {
       const compRes = await fetch("/api/generate", {
         method: "POST",
         headers: {
@@ -311,12 +329,13 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
     }
 
     // ─── PHASE 1–6: Generate 6 Stage Documents ───────────────────────────────
-    const generatedSummaries: Record<string, string> = {};
-    let generatedCount = 0;
+    const generatedSummaries: Record<string, string> = resume ? { ...existingSummaries } : {};
+    let generatedCount = resume ? STAGE_KEYS.filter((key) => !!existingSummaries[key]).length : 0;
     let failureReason: string | null = null;
 
     for (let i = 0; i < stageKeys.length; i++) {
       const stageKey = stageKeys[i];
+      if (resume && existingSummaries[stageKey]) continue;
       const stageLabel = STAGES[i].label;
       setAutoProgress({ current: i + 1, label: stageLabel });
       setActiveStage(i as StageId);
@@ -325,32 +344,52 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
       const stagePrompt = getStageRequest(i, ideaText);
 
       try {
-        const res = await fetch("/api/generate", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": key,
-            "x-provider": prov,
-            "x-base-url": burl || "",
-            "x-model": mdl,
-          },
-          body: JSON.stringify({
-            stage: i,
-            prompt: stagePrompt,
-            previousStageSummaries: generatedSummaries,
-            projectName: useProjectStore.getState().appName,
-            marketNotes: competitiveContext,
-          }),
-        });
-
-        if (!res.ok) {
-          const errBody = await res.json().catch(() => ({ error: res.statusText }));
-          failureReason = `Gagal pada ${stageLabel}: ${errBody.error || res.status}`;
+        let fullText = "";
+        let stageRequestError = "";
+        // Single automatic retry for empty responses and transient stream errors.
+        // The second attempt uses less context, which helps smaller AI models.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await fetch("/api/generate", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-api-key": key,
+                "x-provider": prov,
+                "x-base-url": burl || "",
+                "x-model": mdl,
+              },
+              body: JSON.stringify({
+                stage: i,
+                prompt: stagePrompt,
+                previousStageSummaries: generatedSummaries,
+                projectName: useProjectStore.getState().appName,
+                marketNotes: competitiveContext,
+                compactMode: attempt > 0,
+              }),
+            });
+            if (!res.ok) {
+              const body = await res.json().catch(() => ({}));
+              stageRequestError = body.error || `HTTP ${res.status}`;
+              if ([400, 401, 403, 429].includes(res.status)) break;
+              continue;
+            }
+            fullText = await readPlainStream(res);
+            if (fullText) break;
+            stageRequestError = "Provider mengirim respons kosong.";
+          } catch (error) {
+            stageRequestError = error instanceof Error ? error.message : String(error);
+            if (/kuota|rate.?limit|api key|401|403|429/i.test(stageRequestError)) break;
+          }
+          if (attempt === 0) {
+            setAutoProgress({ current: i + 1, label: `${stageLabel} — mencoba ulang dengan konteks ringkas` });
+          }
+        }
+        if (!fullText) {
+          failureReason = `${stageLabel}: ${stageRequestError || "Tidak ada teks dari provider."}`;
           show(failureReason, "error");
           break;
         }
-
-        let fullText = await readPlainStream(res);
 
         if (fullText) {
           const firstPass = assessStageQuality(i, fullText, generatedSummaries);
@@ -408,7 +447,9 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
 
     setIsAutoRunning(false);
     setAutoProgress(null);
-    setActiveStage(0 as StageId);
+    if (generatedCount === stageKeys.length) {
+      setActiveStage(0 as StageId);
+    }
     if (generatedCount === stageKeys.length) {
       show("Seluruh 6 tahap selesai. Dokumen siap diperiksa.");
     } else {
@@ -446,6 +487,15 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
       </header>
 
       {autoError && !isAutoRunning && <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">{autoError}</div>}
+      {!isAutoRunning && !isLoading && apiKey && completedStages.length > 0 && completedStages.length < 6 && (
+        <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-[#53674c] bg-[#2c3a2f] px-3 py-3">
+          <span className="text-xs text-[#d4e3cb]">{completedStages.length}/6 tahap selesai. Lanjutkan tanpa mengulang hasil sebelumnya.</span>
+          <button type="button" onClick={() => void handleAutoGenerateAll(true)}
+            className="shrink-0 rounded-lg bg-[#c2d8aa] px-3 py-2 text-xs font-semibold text-[#1c2c21]">
+            Lanjutkan
+          </button>
+        </div>
+      )}
 
       {/* Progress bar saat Auto Generate berjalan */}
       {isAutoRunning && autoProgress && (
@@ -654,7 +704,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
               {/* Tombol ⚡ Auto Generate All */}
               <button
                 type="button"
-                onClick={handleAutoGenerateAll}
+                onClick={() => void handleAutoGenerateAll(false)}
                 disabled={isLoading || isAutoRunning || !input.trim()}
                 className="shrink-0 w-9 h-9 rounded-lg bg-[#344431] hover:bg-[#455942] text-[#d3e5b7] flex items-center justify-center disabled:opacity-30 transition-colors"
                 title="⚡ Auto Generate: ketik ide app → generate semua 6 bagian sekaligus"
