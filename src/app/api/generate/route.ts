@@ -27,7 +27,7 @@ export async function POST(req: Request) {
     const baseURL = req.headers.get("x-base-url") || undefined;
     const model = req.headers.get("x-model") || "gpt-4o";
 
-    const { prompt, stage, previousStageSummaries, projectName, marketNotes, compactMode, webSearch } = await req.json();
+    const { prompt, stage, previousStageSummaries, projectName, marketNotes, compactMode, webSearch, webQuery } = await req.json();
 
     if (stage !== undefined && (!Number.isInteger(stage) || stage < -1 || stage > 5)) {
       return Response.json({ error: "Stage tidak valid" }, { status: 400 });
@@ -68,7 +68,7 @@ export async function POST(req: Request) {
     let evidence = "";
     if (webSearch === true && stageIndex === -1) {
       try {
-        const query = prompt.slice(0, 230);
+        const query = typeof webQuery === "string" && webQuery.trim() ? webQuery.slice(0, 280) : prompt.slice(0, 230);
         evidence = buildWebEvidence(query, await searchWeb(query));
       } catch (error) {
         if (error instanceof WebSearchError) {
@@ -80,7 +80,7 @@ export async function POST(req: Request) {
     const systemPrompt = getPipelineSystemPrompt(stageIndex, true, summaries) +
       (evidence ? "\n\n" + evidence : "") +
       (stageIndex === -1
-        ? (webSearch === true ? "\n\nGunakan hasil pencarian web yang disediakan sebagai data sumber dengan URL asli. Jangan mengarang fakta di luar cuplikan. Sertakan bagian Sumber (tautan Markdown)." : "\n\nTidak ada alat browsing di endpoint ini. Jangan mengarang kompetitor atau angka pasar; tandai asumsi dan hal yang perlu diverifikasi.")
+        ? (webSearch === true ? "\n\nGunakan hanya hasil pencarian web terlampir sebagai sumber eksternal. Jika kosong, jelaskan bahwa tidak ada hasil yang dapat diverifikasi. Cantumkan judul dan URL dari sumber yang benar-benar tersedia pada bagian Sumber. Jangan mengarang verifikasi." : "\n\nTidak ada alat browsing di endpoint ini. Jangan mengarang kompetitor atau angka pasar; tandai asumsi dan hal yang perlu diverifikasi.")
         : "\n\n" + buildProjectContext({
             stage: stageIndex,
             summaries,
