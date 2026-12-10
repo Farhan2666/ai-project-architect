@@ -47,6 +47,7 @@ export default function ByokModal() {
   const [pin, setPin] = useState("");
   const [unlockPin, setUnlockPin] = useState("");
   const [hasSavedKey, setHasSavedKey] = useState(false);
+  const [legacyKey, setLegacyKey] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
   const [localError, setLocalError] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
@@ -65,11 +66,12 @@ export default function ByokModal() {
     if (typeof window === "undefined") return;
     const saved = localStorage.getItem("ai-project-architect-api-key-enc");
     setHasSavedKey(!!saved);
+    setLegacyKey(!!saved && !saved.startsWith("v2:"));
     if (saved && !saved.startsWith("v2:")) {
       // Previous versions used a blank PIN. Permit one-time unlock so the user
       // can replace it with a password-protected key in Settings.
       useApiKeyStore.getState().loadKey("").then((ok) => {
-        if (ok) setHasSavedKey(false);
+        if (ok) { setHasSavedKey(false); useApiKeyStore.getState().openModal(); }
       });
     }
   }, []);
@@ -118,10 +120,11 @@ export default function ByokModal() {
             const fd = new FormData(form);
             const result = await submitAction(null, fd);
             if (result?.error) setLocalError(result.error);
-            else { setLocalError(""); setPin(""); setHasSavedKey(false); }
+            else { setLocalError(""); setPin(""); setHasSavedKey(false); setLegacyKey(false); }
           }}
           className="space-y-4"
         >
+          {legacyKey && <div className="rounded-md border border-amber-600/40 bg-amber-950/30 p-3 text-xs text-amber-100" role="status">API Key lama telah dibuka. Simpan ulang dengan kata sandi baru agar perlindungan aktif.</div>}
           <input type="hidden" name="provider" value={provider} />
           <input type="hidden" name="baseURL" value={baseURL} />
           <input type="hidden" name="model" value={model} />
