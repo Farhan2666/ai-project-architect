@@ -438,10 +438,6 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
             const nameMatch = fullText.match(/(?:nama app(?:likasi)?|app name|project name|nama proyek)[:\s*#*]+([^\n*#]+)/i);
             if (nameMatch) setAppName(nameMatch[1].trim().replace(/[*_`#]/g, "").trim());
           }
-        } else {
-          failureReason = `${stageLabel} menghasilkan respons kosong.`;
-          show(failureReason, "error");
-          break;
         }
       } catch (e) {
         failureReason = `Error pada ${stageLabel}: ${e instanceof Error ? e.message : String(e)}`;
