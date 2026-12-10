@@ -289,15 +289,17 @@ export default function ChatPanel() {
           stage: -1,
           prompt: `Kamu adalah Market Research Analyst ahli. Lakukan riset mendalam untuk ide aplikasi berikut: "${ideaText}"
 
+PENTING: Kamu tidak memiliki alat pencarian web langsung pada proses ini. Jangan menyatakan sudah melakukan browsing, jangan mengarang nama atau data kompetitor. Bila informasi tidak pasti, tandai "perlu verifikasi".
+
 Tugasmu (langsung, tanpa basa-basi):
-1. **Identifikasi 3 kompetitor nyata** yang sudah ada di pasar (sebutkan nama aslinya, bukan contoh fiktif)
+1. **Identifikasi sampai 3 kompetitor yang kamu ketahui** yang sudah ada di pasar (sebutkan nama aslinya, bukan contoh fiktif)
 2. Untuk tiap kompetitor analisis:
    - Kelebihan utama mereka
    - Celah yang belum mereka isi dengan baik
 3. **Unique Selling Proposition (USP)** yang bisa membuat aplikasi ini jauh lebih unggul
 4. **Target market underserved** yang paling potensial
 
-Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik dan faktual berdasarkan pengetahuanmu tentang aplikasi-aplikasi yang benar-benar ada.`,
+Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasil ini adalah analisis awal dari pengetahuan model, bukan riset web real-time. Pisahkan asumsi dari fakta yang dapat diverifikasi.`,
         }),
       });
 
