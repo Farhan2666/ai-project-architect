@@ -10,6 +10,7 @@ import { useApiKeyStore } from "@/store/api-key";
 import { useProjectStore, STAGES, type StageId } from "@/store/project";
 import { Send, Loader2, Key, ChevronRight, Mic, MicOff, Sparkles, Zap } from "lucide-react";
 import { useToast } from "@/components/toast";
+import { assessStageQuality, buildRepairRequest, getStageRequest, compactEvidence, STAGE_KEYS } from "@/lib/context-engine";
 
 function getMessageDisplayContent(m: UIMessage): string {
   const rawText = m.parts.filter((part) => part.type === "text").map((part) => part.text).join("");
@@ -125,17 +126,16 @@ export default function ChatPanel() {
       },
       body: () => {
         const currentStage = useProjectStore.getState().activeStage;
-        const body: Record<string, unknown> = { stage: currentStage };
-        // Kirim summary stage sebelumnya saat di stage 5 (Task Breakdown)
-        if (currentStage === 5) {
-          const { stages } = useProjectStore.getState();
-          const summaries: Record<string, string> = {};
-          for (const key of ["brand", "prd", "srs", "sdd", "ux"] as const) {
-            const s = stages[key]?.summary;
-            if (s) summaries[key] = s;
-          }
-          if (Object.keys(summaries).length > 0) body.previousStageSummaries = summaries;
+        const { stages, appName: currentName } = useProjectStore.getState();
+        const summaries: Record<string, string> = {};
+        for (const key of STAGE_KEYS.slice(0, currentStage)) {
+          const summary = stages[key]?.summary;
+          if (summary) summaries[key] = summary;
         }
+        const body: Record<string, unknown> = {
+          stage: currentStage, projectName: currentName,
+          previousStageSummaries: summaries,
+        };
         return body;
       },
     }),
@@ -258,7 +258,7 @@ export default function ChatPanel() {
     setAutoError(null);
     setInput("");
 
-    const stageKeys = ["brand", "prd", "srs", "sdd", "ux", "tasks"] as const;
+    const stageKeys = STAGE_KEYS;
     const { apiKey: key, provider: prov, baseURL: burl, model: mdl } = useApiKeyStore.getState();
 
     // ─── PHASE 0: Competitive Analysis ───────────────────────────────────────
@@ -295,7 +295,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
       });
 
       if (compRes.ok) {
-        competitiveContext = await readPlainStream(compRes);
+        competitiveContext = compactEvidence(await readPlainStream(compRes), 2_000);
         if (competitiveContext) {
           appendDocument(`\n\n## 🔍 Competitive Analysis\n\n${competitiveContext}`);
           show("✅ Riset kompetitor selesai, mulai generate dokumen...");
@@ -311,10 +311,6 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
     }
 
     // ─── PHASE 1–6: Generate 6 Stage Documents ───────────────────────────────
-    const competitiveCtxBlock = competitiveContext
-      ? `\n\n---\n## KONTEKS RISET KOMPETITOR (gunakan sebagai landasan):\n${competitiveContext}\n---\n\nBerdasarkan riset di atas, pastikan solusi yang kamu buat secara spesifik mengatasi kelemahan kompetitor dan menonjolkan USP yang sudah diidentifikasi.`
-      : "";
-
     const generatedSummaries: Record<string, string> = {};
     let generatedCount = 0;
     let failureReason: string | null = null;
@@ -325,39 +321,8 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
       setAutoProgress({ current: i + 1, label: stageLabel });
       setActiveStage(i as StageId);
 
-      // Build context dari stage sebelumnya secara dinamis agar sistem saling berkesinambungan
-      let contextBlock = "";
-      const stageNames: Record<string, string> = {
-        brand: "Brand & Identity",
-        prd: "Product Requirements Document (PRD)",
-        srs: "System Requirements Specification (SRS)",
-        sdd: "System Design Document (SDD)",
-        ux: "UI/UX Flow Blueprint",
-      };
-      
-      const previousContexts = Object.entries(generatedSummaries)
-        .filter(([, text]) => text && text.trim())
-        .map(([key, text]) => `### ${stageNames[key] || key}\n${text}`)
-        .join("\n\n");
-        
-      if (previousContexts) {
-        contextBlock = `\n\n---\n## REFERENSI DOKUMEN TAHAP SEBELUMNYA (Harus diikuti agar konsisten & berkesinambungan):\n${previousContexts}\n---\n`;
-      }
-
-      let stagePrompt = "";
-      if (i === 0) {
-        stagePrompt = `Kamu adalah Brand Strategist ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}\n\nLangsung buat dokumen **Brand & Identity** final dalam format Markdown. Sertakan: Nama Aplikasi yang unik & memorable (berbeda dari kompetitor), Tagline, Konsep Inti, Positioning statement vs kompetitor, Warna Brand (primary & secondary dengan hex code), Vibe UI, Konsep Logo. Jangan basa-basi.`;
-      } else if (i === 1) {
-        stagePrompt = `Kamu adalah Product Manager ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **PRD** final dalam format Markdown. Sertakan: Core Problem (yang belum diselesaikan kompetitor), Target Audience spesifik, MVP Features (min 5 fitur, prioritaskan fitur diferensiasi dari kompetitor), User Journey step-by-step. Jangan basa-basi.`;
-      } else if (i === 2) {
-        stagePrompt = `Kamu adalah Systems Analyst ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **SRS** final dalam format Markdown. Sertakan: Business Logic (termasuk aturan yang jadi keunggulan vs kompetitor), Edge Cases, Form Validations, User Roles & Permissions, Error Handling. Jangan basa-basi.`;
-      } else if (i === 3) {
-        stagePrompt = `Kamu adalah Software Architect ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **SDD** final dalam format Markdown. Sertakan: Tech Stack modern (frontend, backend, database), Database Schema (tabel & relasi utama), API Architecture (endpoint utama), Third-party Integrations yang mendukung USP. Jangan basa-basi.`;
-      } else if (i === 4) {
-        stagePrompt = `Kamu adalah UX Designer ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **UI/UX Flow** final dalam format Markdown. Sertakan: Screen-by-screen breakdown (fokus pada pain point yang kompetitor gagal address), Modals & Overlays, Navigation Flow, Key Interactions per screen. Jangan basa-basi.`;
-      } else {
-        stagePrompt = `Kamu adalah Agile Project Manager ahli. Berdasarkan ide aplikasi: "${ideaText}"${competitiveCtxBlock}${contextBlock}\n\nLangsung buat dokumen **Task Breakdown (Sprint Plan)** final dalam format Markdown. Pecah menjadi: Phase 1 (Setup & Foundation), Phase 2 (Core Features & Differentiators vs kompetitor), Phase 3 (UI Polish & Integration), Phase 4 (Testing & Launch), Future Phases. Tiap task sertakan estimasi complexity (S/M/L). Jangan basa-basi.`;
-      }
+      // Keep the prompt short; the server adds budgeted previous-stage evidence.
+      const stagePrompt = getStageRequest(i, ideaText);
 
       try {
         const res = await fetch("/api/generate", {
@@ -372,7 +337,9 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
           body: JSON.stringify({
             stage: i,
             prompt: stagePrompt,
-            ...(i === 3 && { previousStageSummaries: generatedSummaries }),
+            previousStageSummaries: generatedSummaries,
+            projectName: useProjectStore.getState().appName,
+            marketNotes: competitiveContext,
           }),
         });
 
@@ -383,9 +350,39 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
           break;
         }
 
-        const fullText = await readPlainStream(res);
+        let fullText = await readPlainStream(res);
 
         if (fullText) {
+          const firstPass = assessStageQuality(i, fullText, generatedSummaries);
+          // Limit self-review to one additional call, only for meaningful omissions.
+          if (firstPass.needsRepair) {
+            setAutoProgress({ current: i + 1, label: `${stageLabel} — pemeriksaan kualitas` });
+            try {
+              const repaired = await fetch("/api/generate", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-api-key": key, "x-provider": prov,
+                  "x-base-url": burl || "", "x-model": mdl,
+                },
+                body: JSON.stringify({
+                  stage: i,
+                  prompt: buildRepairRequest(i, ideaText, fullText, firstPass),
+                  previousStageSummaries: generatedSummaries,
+                  projectName: useProjectStore.getState().appName,
+                  marketNotes: competitiveContext,
+                }),
+              });
+              if (repaired.ok) {
+                const candidate = await readPlainStream(repaired);
+                if (candidate && assessStageQuality(i, candidate, generatedSummaries).score >= firstPass.score) fullText = candidate;
+              }
+            } catch {
+              // Keep original content if the optional repair fails.
+            }
+          }
+          const report = assessStageQuality(i, fullText, generatedSummaries);
+          if (report.missing.length) show(`${stageLabel}: periksa ${report.missing.slice(0, 2).join(", ")}.`, "error");
           generatedSummaries[stageKey] = fullText;
           updateStageData(stageKey, "summary", fullText);
           markStageComplete(i as StageId);

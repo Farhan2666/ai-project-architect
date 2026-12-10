@@ -3,6 +3,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { getPipelineSystemPrompt } from "@/utils/pipeline";
+import { buildProjectContext, getSafeSummaries, trimChatHistory } from "@/lib/context-engine";
 import { rateLimit } from "@/lib/rate-limit";
 import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
 
@@ -15,7 +16,7 @@ export async function POST(req: Request) {
     const baseURL = req.headers.get("x-base-url") || undefined;
     const model = req.headers.get("x-model") || "gpt-4o";
 
-    const { messages, stage, previousStageSummaries } = await req.json();
+    const { messages, stage, previousStageSummaries, projectName } = await req.json();
 
     if (!Array.isArray(messages) || messages.length > 150) {
       return Response.json({ error: "Riwayat pesan tidak valid atau terlalu panjang." }, { status: 400 });
@@ -61,29 +62,20 @@ export async function POST(req: Request) {
 
     // BUG FIX: gunakan stage dari client (bukan hardcode 0)
     const activeStage = typeof stage === "number" ? stage : 0;
-    const systemPrompt = getPipelineSystemPrompt(activeStage, isMagicMode, previousStageSummaries);
+    const summaries = getSafeSummaries(previousStageSummaries);
+    const systemPrompt = getPipelineSystemPrompt(activeStage, isMagicMode, summaries);
 
-    // Inject context dari stage sebelumnya saat di stage 5 (Task Breakdown)
-    let fullSystem = systemPrompt;
-    if (activeStage === 5 && previousStageSummaries && Object.keys(previousStageSummaries).length > 0) {
-      const stageNames: Record<string, string> = {
-        brand: "Brand & Identity",
-        prd: "PRD (Product Requirements)",
-        srs: "SRS (System Requirements)",
-        sdd: "SDD (System Design)",
-        ux: "UI/UX Flow",
-      };
-      const contextLines = Object.entries(previousStageSummaries as Record<string, string>)
-        .filter(([, summary]) => summary?.trim())
-        .map(([key, summary]) => `### ${stageNames[key] || key}\n${summary}`)
-        .join("\n\n");
-
-      if (contextLines) {
-        fullSystem +=
-          `\n\n---\n## KONTEKS DARI STAGE SEBELUMNYA\n` +
-          `Gunakan ringkasan berikut sebagai referensi untuk membuat task breakdown yang akurat:\n\n${contextLines}`;
-      }
-    }
+    const projectContext = buildProjectContext({
+      stage: activeStage,
+      appName: typeof projectName === "string" ? projectName.slice(0, 120) : "",
+      summaries,
+      maxChars: 7_000,
+    });
+    const fullSystem = systemPrompt + "\n\n" + projectContext +
+      "\n\nKONTROL KUALITAS: Bedakan keputusan pengguna, asumsi, dan rekomendasi. " +
+      "Gunakan terminologi dan ID fitur konsisten. Jangan menebak data atau mengklaim browsing. " +
+      "Jika informasi kurang, tanyakan satu pertanyaan paling penting.";
+    const boundedHistory = trimChatHistory(coreMessages, 15_000, 18);
 
     let llmModel;
     if (config.sdkType === "anthropic") {
@@ -100,7 +92,7 @@ export async function POST(req: Request) {
     const result = streamText({
       model: llmModel,
       system: fullSystem,
-      messages: coreMessages,
+      messages: boundedHistory,
     });
 
     const response = result.toUIMessageStreamResponse();
