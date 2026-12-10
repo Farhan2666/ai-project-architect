@@ -10,6 +10,7 @@ import { useApiKeyStore } from "@/store/api-key";
 import { useProjectStore, STAGES, type StageId } from "@/store/project";
 import { Send, Loader2, Key, ChevronRight, Mic, MicOff, Sparkles, Zap } from "lucide-react";
 import { useToast } from "@/components/toast";
+import { useWebResearchStore } from "@/store/web-research";
 import { assessStageQuality, buildRepairRequest, getStageRequest, compactEvidence, STAGE_KEYS } from "@/lib/context-engine";
 
 function getMessageDisplayContent(m: UIMessage): string {
@@ -100,6 +101,7 @@ export default function ChatPanel() {
   const store = useProjectStore();
   const { activeStage, completedStages, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
   const { show } = useToast();
+  const { enabled: webResearchEnabled, setEnabled: setWebResearchEnabled } = useWebResearchStore();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
@@ -142,6 +144,7 @@ export default function ChatPanel() {
         const body: Record<string, unknown> = {
           stage: currentStage, projectName: currentName,
           previousStageSummaries: summaries,
+          webSearch: useWebResearchStore.getState().enabled,
         };
         return body;
       },
@@ -296,9 +299,11 @@ export default function ChatPanel() {
         },
         body: JSON.stringify({
           stage: -1,
+          webSearch: useWebResearchStore.getState().enabled,
+          webQuery: `${ideaText.slice(0, 180)} aplikasi serupa kompetitor fitur harga alternatif`,
           prompt: `Kamu adalah Market Research Analyst ahli. Lakukan riset mendalam untuk ide aplikasi berikut: "${ideaText}"
 
-PENTING: Kamu tidak memiliki alat pencarian web langsung pada proses ini. Jangan menyatakan sudah melakukan browsing, jangan mengarang nama atau data kompetitor. Bila informasi tidak pasti, tandai "perlu verifikasi".
+PENTING: Jika bukti hasil pencarian web disediakan oleh server, gunakan hanya sumber tersebut dan sertakan URL yang relevan. Jika tidak ada, jangan mengklaim sudah browsing; tandai hal yang perlu diverifikasi.
 
 Tugasmu (langsung, tanpa basa-basi):
 1. **Identifikasi sampai 3 kompetitor yang kamu ketahui** yang sudah ada di pasar (sebutkan nama aslinya, bukan contoh fiktif)
@@ -308,7 +313,7 @@ Tugasmu (langsung, tanpa basa-basi):
 3. **Unique Selling Proposition (USP)** yang bisa membuat aplikasi ini jauh lebih unggul
 4. **Target market underserved** yang paling potensial
 
-Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasil ini adalah analisis awal dari pengetahuan model, bukan riset web real-time. Pisahkan asumsi dari fakta yang dapat diverifikasi.`,
+Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jika pencarian belum aktif, jelaskan bahwa ini analisis awal berdasarkan pengetahuan model. Pisahkan asumsi dari fakta yang didukung sumber.`,
         }),
       });
 
@@ -485,6 +490,29 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
           </button>
         </div>
       </header>
+
+      <div className="flex items-center justify-between gap-3 border-b border-[#344238] px-4 py-2.5">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-[#dce6d8]">Riset internet</p>
+          <p className="text-[10px] text-[#8da392]">Opsional · cari sumber nyata saat bertanya atau membuat riset kompetitor</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={webResearchEnabled}
+          aria-label="Aktifkan riset internet"
+          onClick={() => setWebResearchEnabled(!webResearchEnabled)}
+          disabled={isAutoRunning || isLoading}
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40",
+            webResearchEnabled
+              ? "border-[#a4c094] bg-[#c3d5a5] text-[#1e3122]"
+              : "border-[#526252] bg-[#26332a] text-[#c2d0be]"
+          )}
+        >
+          {webResearchEnabled ? "Web aktif" : "Web mati"}
+        </button>
+      </div>
 
       {autoError && !isAutoRunning && <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">{autoError}</div>}
       {!isAutoRunning && !isLoading && apiKey && completedStages.length > 0 && completedStages.length < 6 && (
