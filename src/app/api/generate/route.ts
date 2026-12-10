@@ -17,7 +17,7 @@ export async function POST(req: Request) {
     const baseURL = req.headers.get("x-base-url") || undefined;
     const model = req.headers.get("x-model") || "gpt-4o";
 
-    const { prompt, stage, previousStageSummaries, projectName } = await req.json();
+    const { prompt, stage, previousStageSummaries, projectName, marketNotes } = await req.json();
 
     if (stage !== undefined && (!Number.isInteger(stage) || stage < -1 || stage > 5)) {
       return Response.json({ error: "Stage tidak valid" }, { status: 400 });
@@ -62,6 +62,7 @@ export async function POST(req: Request) {
             stage: stageIndex,
             summaries,
             appName: typeof projectName === "string" ? projectName.slice(0, 120) : "",
+            marketNotes: typeof marketNotes === "string" ? marketNotes.slice(0, 2_000) : "",
             maxChars: 7_000,
           }) +
           "\n\nPemeriksaan kualitas internal: pastikan setiap bagian spesifik, konsisten dengan tahap sebelumnya, punya contoh konkret dan ID yang stabil. " +
