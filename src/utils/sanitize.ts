@@ -89,6 +89,12 @@ export function extractCompetitiveAnalysis(docContent: string): string {
   return match ? match[0] : "";
 }
 
+function escapeHTML(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char] || char);
+}
+
 export function compileToHTML(stages: Record<string, Record<string, string>>, appName: string, docContent: string = ""): string {
   const title = appName || "Project Brief";
   const labels = ["Brand & Identity", "PRD", "SRS", "SDD", "UI/UX Flow", "Task Breakdown"];
@@ -101,7 +107,7 @@ export function compileToHTML(stages: Record<string, Record<string, string>>, ap
     if (entries.length > 0) {
       body += `<section style="margin-bottom:2rem"><h2 style="color:#e2e8f0;border-bottom:1px solid #334155;padding-bottom:0.5rem">${labels[i]}</h2><dl>`;
       entries.forEach(([k, v]) => {
-        body += `<dt style="color:#94a3b8;font-weight:600;margin-top:0.75rem">${k}</dt><dd style="color:#cbd5e1;margin-left:1rem">${v}</dd>`;
+        body += `<dt style="color:#94a3b8;font-weight:600;margin-top:0.75rem">${escapeHTML(k)}</dt><dd style="color:#cbd5e1;margin-left:1rem">${escapeHTML(v)}</dd>`;
       });
       body += "</dl></section>";
     }
@@ -109,12 +115,12 @@ export function compileToHTML(stages: Record<string, Record<string, string>>, ap
 
   const caSection = extractCompetitiveAnalysis(docContent);
   if (caSection) {
-    body += `<section style="margin-bottom:2rem"><h2 style="color:#e2e8f0;border-bottom:1px solid #334155;padding-bottom:0.5rem">Competitive Analysis</h2><pre style="background:#1e293b;padding:1rem;border-radius:0.5rem;color:#cbd5e1;white-space:pre-wrap;font-size:0.875rem">${caSection.replace(/^## 🔍 Competitive Analysis\s*/, "")}</pre></section>`;
+    body += `<section style="margin-bottom:2rem"><h2 style="color:#e2e8f0;border-bottom:1px solid #334155;padding-bottom:0.5rem">Competitive Analysis</h2><pre style="background:#1e293b;padding:1rem;border-radius:0.5rem;color:#cbd5e1;white-space:pre-wrap;font-size:0.875rem">${escapeHTML(caSection.replace(/^## 🔍 Competitive Analysis\s*/, ""))}</pre></section>`;
   }
 
   return `<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${title}</title>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${escapeHTML(title)}</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   body { background:#0f172a; color:#e2e8f0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; max-width:800px; margin:2rem auto; padding:0 1.5rem; line-height:1.7; }
@@ -123,7 +129,7 @@ export function compileToHTML(stages: Record<string, Record<string, string>>, ap
 </style>
 </head>
 <body>
-  <h1>${title}</h1>
+  <h1>${escapeHTML(title)}</h1>
   <p class="meta">Generated: ${new Date().toISOString().split("T")[0]}</p>
   ${body}
 </body>

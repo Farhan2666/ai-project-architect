@@ -2,7 +2,7 @@
 
 import { useRef, useEffect, useState, useCallback } from "react";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
@@ -11,10 +11,8 @@ import { useProjectStore, STAGES, type StageId } from "@/store/project";
 import { Send, Loader2, Key, ChevronRight, Mic, MicOff, Sparkles, Zap } from "lucide-react";
 import { useToast } from "@/components/toast";
 
-function getMessageDisplayContent(m: any): string {
-  const rawText = m.parts && m.parts.length > 0
-    ? m.parts.filter((p: any) => p.type === "text").map((p: any) => p.text).join("")
-    : m.content || "";
+function getMessageDisplayContent(m: UIMessage): string {
+  const rawText = m.parts.filter((part) => part.type === "text").map((part) => part.text).join("");
 
   if (rawText.startsWith('[MODE MAGIC] Ide kasarku: "')) {
     const match = rawText.match(/^\[MODE MAGIC\] Ide kasarku: "([\s\S]*?)"\n\nTugasmu:/);
@@ -90,7 +88,7 @@ async function readPlainStream(res: Response): Promise<string> {
 }
 
 export default function ChatPanel() {
-  const { apiKey, provider, baseURL, model, openModal } = useApiKeyStore();
+  const { apiKey, provider, openModal } = useApiKeyStore();
   const store = useProjectStore();
   const { activeStage, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
   const { show } = useToast();
@@ -101,18 +99,15 @@ export default function ChatPanel() {
   const isGeneratingDocRef = useRef(false);
   const [input, setInput] = useState("");
   const [isListening, setIsListening] = useState(false);
-  const [hasMicSupport, setHasMicSupport] = useState(true);
+  const [hasMicSupport] = useState(() => typeof window !== "undefined" && !!(window.SpeechRecognition || window.webkitSpeechRecognition));
   // State untuk fitur Auto Generate All
   const [isAutoRunning, setIsAutoRunning] = useState(false);
+  const [autoError, setAutoError] = useState<string | null>(null);
   const [autoProgress, setAutoProgress] = useState<{ current: number; label: string } | null>(null);
   const stageInfo = STAGES[activeStage];
   const suggestions = STAGE_SUGGESTIONS[activeStage];
 
-  const stageRef = useRef(activeStage);
   const isLoadingRef = useRef(false);
-  const stageInfoRef = useRef(stageInfo);
-  stageRef.current = activeStage;
-  stageInfoRef.current = stageInfo;
 
   // BUG FIX #1: kirim `stage` di body agar server pakai system prompt yang benar
   const { messages, sendMessage, regenerate, status, error } = useChat({
@@ -129,7 +124,7 @@ export default function ChatPanel() {
         };
       },
       body: () => {
-        const currentStage = stageRef.current;
+        const currentStage = useProjectStore.getState().activeStage;
         const body: Record<string, unknown> = { stage: currentStage };
         // Kirim summary stage sebelumnya saat di stage 5 (Task Breakdown)
         if (currentStage === 5) {
@@ -144,13 +139,13 @@ export default function ChatPanel() {
         return body;
       },
     }),
-    onFinish: (result: any) => {
-      const s = stageRef.current;
-      const info = stageInfoRef.current;
+    onFinish: (result) => {
+      const s = useProjectStore.getState().activeStage;
+      const info = STAGES[s];
       const stageKey = ["brand", "prd", "srs", "sdd", "ux", "tasks"][s];
       const text = result.message.parts
-        .filter((p: any) => p.type === "text")
-        .map((p: any) => p.text)
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
         .join("")
         .trim();
 
@@ -183,7 +178,7 @@ export default function ChatPanel() {
   });
 
   const isLoading = status === "streaming" || status === "submitted";
-  isLoadingRef.current = isLoading;
+  useEffect(() => { isLoadingRef.current = isLoading; }, [isLoading]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -239,9 +234,6 @@ export default function ChatPanel() {
   }, [isListening]);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      setHasMicSupport(!!(window.SpeechRecognition || window.webkitSpeechRecognition));
-    }
     return () => { recognitionRef.current?.stop(); };
   }, []);
 
@@ -261,7 +253,9 @@ export default function ChatPanel() {
     const ideaText = input.trim();
     if (!ideaText || !apiKey || isAutoRunning) return;
 
+    if (useProjectStore.getState().document.trim() && !window.confirm("Dokumen lama sudah ada. Auto Generate akan menambahkan konten baru ke dokumen tersebut. Lanjutkan?")) return;
     setIsAutoRunning(true);
+    setAutoError(null);
     setInput("");
 
     const stageKeys = ["brand", "prd", "srs", "sdd", "ux", "tasks"] as const;
@@ -286,15 +280,17 @@ export default function ChatPanel() {
           stage: -1,
           prompt: `Kamu adalah Market Research Analyst ahli. Lakukan riset mendalam untuk ide aplikasi berikut: "${ideaText}"
 
+PENTING: Kamu tidak memiliki alat pencarian web langsung pada proses ini. Jangan menyatakan sudah melakukan browsing, jangan mengarang nama atau data kompetitor. Bila informasi tidak pasti, tandai "perlu verifikasi".
+
 Tugasmu (langsung, tanpa basa-basi):
-1. **Identifikasi 3 kompetitor nyata** yang sudah ada di pasar (sebutkan nama aslinya, bukan contoh fiktif)
+1. **Identifikasi sampai 3 kompetitor yang kamu ketahui** yang sudah ada di pasar (sebutkan nama aslinya, bukan contoh fiktif)
 2. Untuk tiap kompetitor analisis:
    - Kelebihan utama mereka
    - Celah yang belum mereka isi dengan baik
 3. **Unique Selling Proposition (USP)** yang bisa membuat aplikasi ini jauh lebih unggul
 4. **Target market underserved** yang paling potensial
 
-Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik dan faktual berdasarkan pengetahuanmu tentang aplikasi-aplikasi yang benar-benar ada.`,
+Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasil ini adalah analisis awal dari pengetahuan model, bukan riset web real-time. Pisahkan asumsi dari fakta yang dapat diverifikasi.`,
         }),
       });
 
@@ -320,6 +316,8 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
       : "";
 
     const generatedSummaries: Record<string, string> = {};
+    let generatedCount = 0;
+    let failureReason: string | null = null;
 
     for (let i = 0; i < stageKeys.length; i++) {
       const stageKey = stageKeys[i];
@@ -380,7 +378,8 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
 
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({ error: res.statusText }));
-          show(`❌ Gagal generate ${stageLabel}: ${errBody.error || res.status}`, "error");
+          failureReason = `Gagal pada ${stageLabel}: ${errBody.error || res.status}`;
+          show(failureReason, "error");
           break;
         }
 
@@ -390,6 +389,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
           generatedSummaries[stageKey] = fullText;
           updateStageData(stageKey, "summary", fullText);
           markStageComplete(i as StageId);
+          generatedCount += 1;
           appendDocument(`\n\n## ${stageLabel}\n\n${fullText}`);
           show(`✅ ${stageLabel} selesai (${i + 1}/6)`);
 
@@ -398,10 +398,13 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             if (nameMatch) setAppName(nameMatch[1].trim().replace(/[*_`#]/g, "").trim());
           }
         } else {
-          show(`⚠️ ${stageLabel} menghasilkan teks kosong, skip.`, "error");
+          failureReason = `${stageLabel} menghasilkan respons kosong.`;
+          show(failureReason, "error");
+          break;
         }
       } catch (e) {
-        show(`❌ Error generate ${stageLabel}: ${e instanceof Error ? e.message : String(e)}`, "error");
+        failureReason = `Error pada ${stageLabel}: ${e instanceof Error ? e.message : String(e)}`;
+        show(failureReason, "error");
         break;
       }
     }
@@ -409,24 +412,30 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
     setIsAutoRunning(false);
     setAutoProgress(null);
     setActiveStage(0 as StageId);
-    show("✅ Semua 6 bagian berhasil di-generate! Lihat dokumen di panel kanan.");
+    if (generatedCount === stageKeys.length) {
+      show("Seluruh 6 tahap selesai. Dokumen siap diperiksa.");
+    } else {
+      const reason = failureReason || "Generasi berhenti sebelum semua tahap selesai.";
+      setAutoError(`${generatedCount}/6 tahap selesai. ${reason}`);
+      show(`Proses berhenti pada ${generatedCount}/6 tahap. Data yang berhasil tetap disimpan.`, "error");
+    }
   }, [input, apiKey, isAutoRunning, updateStageData, markStageComplete, appendDocument, setAppName, setActiveStage, show]);
 
   const noKey = !apiKey;
 
   return (
     <div className={cn("flex flex-col h-full max-md:pb-14", isLoading && "shimmer-border")}>
-      <header className="border-b border-white/10 p-4">
+      <header className="border-b border-[#3b493e] p-4 md:p-5">
         <div className="flex items-center justify-between">
           <div className="min-w-0">
             <h1 className="text-lg font-semibold text-white/90 truncate flex items-center gap-2">
-              <span className="bg-gradient-to-r from-purple-400 to-indigo-400 bg-clip-text text-transparent">AI Project Architect</span>
+              <span className="text-[#e6ecd9]">Studio <span className="font-normal text-[#9cae9c]">/ Diskusi</span></span>
             </h1>
             <p className="text-xs text-white/50 truncate">
               {appName ? `${appName} — ` : ""}
               {isAutoRunning && autoProgress
                 ? `⚡ Auto-generating ${autoProgress.current}/6: ${autoProgress.label}...`
-                : `Stage ${activeStage + 1}/6: <span className="text-purple-300/60">${stageInfo.label}</span>`}
+                : `TAHAP ${String(activeStage + 1).padStart(2, "0")} / 06 · ${stageInfo.label}`}
             </p>
           </div>
           <button
@@ -439,12 +448,14 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
         </div>
       </header>
 
+      {autoError && !isAutoRunning && <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">{autoError}</div>}
+
       {/* Progress bar saat Auto Generate berjalan */}
       {isAutoRunning && autoProgress && (
         <div className="px-4 py-2 border-b border-white/5 bg-yellow-500/5">
           <div className="flex items-center gap-2 mb-1">
-            <Zap className="w-3 h-3 text-yellow-400 animate-pulse" />
-            <span className="text-xs text-yellow-300 font-medium">
+            <Zap className="w-3 h-3 text-[#c9dcb6] animate-pulse" />
+            <span className="text-xs text-[#c9dcb6] font-medium">
               {autoProgress.current === 0
                 ? `⟳ ${autoProgress.label}`
                 : `Auto Generate ${autoProgress.current}/6: ${autoProgress.label}`}
@@ -457,8 +468,8 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             <div
               className={`h-full rounded-full transition-all duration-500 ${
                 autoProgress.current === 0
-                  ? "bg-gradient-to-r from-blue-500 to-cyan-400 animate-pulse w-1/4"
-                  : "bg-gradient-to-r from-yellow-500 to-purple-500"
+                  ? "bg-[#a9c89b] animate-pulse w-1/4"
+                  : "bg-[#a9c89b]"
               }`}
               style={autoProgress.current > 0 ? { width: `${(autoProgress.current / 6) * 100}%` } : {}}
             />
@@ -473,7 +484,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             className="flex flex-col items-center gap-3 text-white/50 hover:text-white/80 transition-colors"
           >
             <Key className="w-10 h-10" />
-            <p className="text-sm font-medium">Set your API Key to start</p>
+            <p className="text-sm font-medium">Hubungkan API Key untuk memulai</p>
           </button>
         </div>
       ) : (
@@ -482,20 +493,20 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             {messages.length === 0 && !isAutoRunning && (
               <div className="flex items-center justify-center h-full fade-in">
                 <div className="text-center max-w-sm">
-                  <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-purple-600/10 border border-purple-500/20 flex items-center justify-center float-animation">
-                    <Sparkles className="w-7 h-7 text-purple-400/70" />
+                  <div className="w-12 h-12 mx-auto mb-5 rounded-xl bg-[#354537] border border-[#52674e] flex items-center justify-center">
+                    <Sparkles className="w-5 h-5 text-[#c4d8ae]" />
                   </div>
-                  <p className="text-sm font-semibold text-white/90 mb-1">{stageInfo.label}</p>
+                  <p className="text-xl font-semibold tracking-tight text-[#e8edde] mb-2">{stageInfo.label}</p>
                   <p className="text-xs text-white/40 leading-relaxed">
-                    {activeStage === 0 && "Let's define your app's brand and identity."}
-                    {activeStage === 1 && "Let's define the product requirements."}
-                    {activeStage === 2 && "Let's define system requirements."}
-                    {activeStage === 3 && "Let's design the system architecture."}
-                    {activeStage === 4 && "Let's map out the user experience."}
-                    {activeStage === 5 && "Let's break down tasks into sprints."}
+                    {activeStage === 0 && "Tentukan identitas dan arah visual produkmu."}
+                    {activeStage === 1 && "Susun masalah pengguna dan kebutuhan produk."}
+                    {activeStage === 2 && "Rinci perilaku sistem dan aturan bisnis."}
+                    {activeStage === 3 && "Rancang arsitektur yang siap diimplementasikan."}
+                    {activeStage === 4 && "Petakan alur dan interaksi setiap layar."}
+                    {activeStage === 5 && "Pecah rancangan menjadi pekerjaan yang jelas."}
                   </p>
-                  <p className="text-xs text-yellow-400/60 mt-3 fade-in" style={{ animationDelay: "0.2s" }}>
-                    💡 Ketik ide app kamu lalu klik ⚡ untuk auto-generate semua 6 bagian sekaligus
+                  <p className="text-xs text-[#b7c7ae] mt-5" style={{ animationDelay: "0.2s" }}>
+                    Mulai dengan ide singkat, atau pilih Auto Generate untuk menyusun keenam tahap.
                   </p>
                 </div>
               </div>
@@ -504,8 +515,8 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             {isAutoRunning && (
               <div className="flex items-center justify-center h-full fade-in">
                 <div className="text-center glass-panel rounded-2xl px-8 py-6">
-                  <div className="w-14 h-14 mx-auto mb-3 rounded-xl bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-center">
-                    <Zap className="w-7 h-7 text-yellow-400 animate-pulse" />
+                  <div className="w-14 h-14 mx-auto mb-3 rounded-xl bg-[#344537] border border-[#586b55] flex items-center justify-center">
+                    <Zap className="w-7 h-7 text-[#c9dcb6] animate-pulse" />
                   </div>
                   <p className="text-sm text-white/80 font-medium">Sedang generate semua bagian...</p>
                   <p className="text-xs text-white/40 mt-1">
@@ -518,9 +529,9 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
                           key={i}
                           className={`w-2 h-2 rounded-full transition-all duration-300 ${
                             i < autoProgress.current
-                              ? "bg-purple-500 scale-100"
+                              ? "bg-[#bfd8a6] scale-100"
                               : i === autoProgress.current
-                              ? "bg-yellow-400 scale-125 dot-bounce"
+                              ? "bg-[#d7e7c3] scale-125 dot-bounce"
                               : "bg-white/10 scale-75"
                           }`}
                         />
@@ -536,10 +547,10 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
               .map((m, idx) => (
                 <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"} message-enter`} style={{ animationDelay: `${Math.min(idx * 0.05, 0.3)}s` }}>
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
                       m.role === "user"
-                        ? "bg-gradient-to-br from-purple-600/50 to-purple-700/40 backdrop-blur-sm text-white/90 border border-purple-400/20 shadow-lg shadow-purple-950/20"
-                        : "bg-white/5 text-white/80 border border-white/5 hover:border-white/10 transition-colors"
+                        ? "bg-[#344537] text-[#f0f5e9] border border-[#566c58]"
+                        : "bg-[#25322a] text-[#e2e8df] border border-[#38483b]"
                     }`}
                   >
                     <article className="prose prose-sm prose-invert max-w-none break-words">
@@ -553,11 +564,11 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
 
             {isLoading && (
               <div className="flex justify-start message-enter">
-                <div className="bg-white/5 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-sm text-white/50 border border-white/5">
+                <div className="bg-[#25322a] rounded-xl px-4 py-3 flex items-center gap-2.5 text-sm text-white/50 border border-white/5">
                   <div className="flex gap-1">
-                    <div className="w-1.5 h-1.5 rounded-full bg-purple-400 dot-bounce" style={{ animationDelay: "0s" }} />
-                    <div className="w-1.5 h-1.5 rounded-full bg-purple-400 dot-bounce" style={{ animationDelay: "0.15s" }} />
-                    <div className="w-1.5 h-1.5 rounded-full bg-purple-400 dot-bounce" style={{ animationDelay: "0.3s" }} />
+                    <div className="w-1.5 h-1.5 rounded-full bg-[#c2d8ad] dot-bounce" style={{ animationDelay: "0s" }} />
+                    <div className="w-1.5 h-1.5 rounded-full bg-[#c2d8ad] dot-bounce" style={{ animationDelay: "0.15s" }} />
+                    <div className="w-1.5 h-1.5 rounded-full bg-[#c2d8ad] dot-bounce" style={{ animationDelay: "0.3s" }} />
                   </div>
                   <span className="text-xs">Thinking...</span>
                 </div>
@@ -568,7 +579,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
           </div>
 
           {error && (
-            <div className="mx-4 mb-2 px-4 py-2 bg-red-950/60 backdrop-blur-sm border border-red-500/20 text-red-300 text-xs rounded-xl flex items-center justify-between gap-2">
+            <div className="mx-4 mb-2 px-4 py-2 bg-red-950/50 border border-red-500/20 text-red-300 text-xs rounded-xl flex items-center justify-between gap-2">
               <span className="flex-1 truncate">{error.message}</span>
               <button
                 onClick={() => regenerate()}
@@ -583,7 +594,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
             <div className="flex justify-end px-4 pb-1 gap-2">
               <button
                 onClick={handleGenerateDoc}
-                className="text-xs px-3 py-1.5 bg-purple-600/60 hover:bg-purple-600/80 rounded-md text-white transition-colors"
+                className="text-xs px-3 py-2 bg-[#c3d5a5] hover:bg-[#d8e6c1] rounded-lg text-[#203020] font-semibold transition-colors"
               >
                 Finalisasi & Buat Dokumen
               </button>
@@ -608,7 +619,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
                   type="button"
                   onClick={() => handleChipClick(chip)}
                   disabled={isAutoRunning}
-                  className="bg-white/5 hover:bg-purple-600/20 border border-white/10 hover:border-purple-500/30 text-white/80 hover:text-purple-200 rounded-full px-4 py-1.5 text-xs font-medium backdrop-blur-md transition-all duration-200 active:scale-95 shrink-0 disabled:opacity-30 fade-in hover-lift"
+                  className="bg-[#28352b] hover:bg-[#354838] border border-[#425145] text-[#d0deca] rounded-lg px-3.5 py-2 text-xs font-medium transition-colors shrink-0 disabled:opacity-30"
                   style={{ animationDelay: `${idx * 0.06}s` }}
                 >
                   {chip}
@@ -618,7 +629,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
           </div>
 
           <div className="px-4 pb-4">
-            <form onSubmit={handleSubmit} className="flex items-center gap-2 bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl px-3 py-2 glow-on-focus transition-all duration-300 hover:border-white/15 hover:bg-white/[0.07]">
+            <form onSubmit={handleSubmit} className="flex items-center gap-2 bg-[#121b16] border border-[#435447] rounded-xl px-3 py-2.5 glow-on-focus transition-colors">
               <input
                 ref={inputRef}
                 type="text"
@@ -648,7 +659,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
                 type="button"
                 onClick={handleAutoGenerateAll}
                 disabled={isLoading || isAutoRunning || !input.trim()}
-                className="shrink-0 w-8 h-8 rounded-xl bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-300 flex items-center justify-center disabled:opacity-30 transition-all duration-200 hover:scale-105 active:scale-95"
+                className="shrink-0 w-9 h-9 rounded-lg bg-[#344431] hover:bg-[#455942] text-[#d3e5b7] flex items-center justify-center disabled:opacity-30 transition-colors"
                 title="⚡ Auto Generate: ketik ide app → generate semua 6 bagian sekaligus"
               >
                 {isAutoRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
@@ -658,7 +669,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
                 type="button"
                 onClick={handleMagicExpand}
                 disabled={isLoading || isAutoRunning || !input.trim()}
-                className="shrink-0 w-8 h-8 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 flex items-center justify-center disabled:opacity-30 transition-all duration-200 hover:scale-105 active:scale-95"
+                className="shrink-0 w-9 h-9 rounded-lg bg-[#30413b] hover:bg-[#40564e] text-[#c9dcd0] flex items-center justify-center disabled:opacity-30 transition-colors"
                 title="Magic Expand (Kembangkan Ide Kasar)"
               >
                 <Sparkles className="w-4 h-4" />
@@ -666,7 +677,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jadilah spesifik da
               <button
                 type="submit"
                 disabled={isLoading || isAutoRunning || !input.trim()}
-                className="shrink-0 w-8 h-8 rounded-xl bg-gradient-to-br from-purple-600 to-purple-700 hover:from-purple-500 hover:to-purple-600 text-white flex items-center justify-center disabled:opacity-30 transition-all duration-200 hover:scale-105 active:scale-95 shadow-lg shadow-purple-950/30"
+                className="shrink-0 w-9 h-9 rounded-lg bg-[#c2d8aa] hover:bg-[#d1e2bc] text-[#1c2c21] flex items-center justify-center disabled:opacity-30 transition-colors"
               >
                 {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               </button>

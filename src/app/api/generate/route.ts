@@ -4,7 +4,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { getPipelineSystemPrompt } from "@/utils/pipeline";
 import { rateLimit } from "@/lib/rate-limit";
-import { getProviderConfig } from "@/lib/provider-registry";
+import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
 
 // Endpoint khusus untuk Auto Generate All
 // Menggunakan toTextStreamResponse() sehingga client bisa baca plain text
@@ -18,7 +18,10 @@ export async function POST(req: Request) {
 
     const { prompt, stage, previousStageSummaries } = await req.json();
 
-    if (!prompt || typeof prompt !== "string") {
+    if (stage !== undefined && (!Number.isInteger(stage) || stage < -1 || stage > 5)) {
+      return Response.json({ error: "Stage tidak valid" }, { status: 400 });
+    }
+    if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 100_000) {
       return new Response(JSON.stringify({ error: "Prompt diperlukan" }), {
         status: 400,
         headers: { "Content-Type": "application/json" },
@@ -42,7 +45,7 @@ export async function POST(req: Request) {
       });
     }
 
-    const config = getProviderConfig(provider as any);
+    const config = getProviderConfig(provider as AIProvider);
     const effectiveBaseURL = baseURL || config.baseURL || undefined;
     const modelName = model || config.defaultModel;
 

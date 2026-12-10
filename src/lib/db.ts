@@ -21,6 +21,9 @@ class ProjectDatabase extends Dexie {
     this.version(DB_VERSION).stores({
       [STORE_NAME]: "id",
     });
+    // Dexie does not map a table named "project-data" to the property projectData.
+    // Bind it explicitly so existing IndexedDB data stays available without migration.
+    this.projectData = this.table(STORE_NAME) as EntityTable<ProjectRecord, "id">;
   }
 }
 
@@ -50,16 +53,18 @@ export async function setDocumentData(document: string): Promise<void> {
       document,
       id: "default",
     });
-  } catch {
-    // silent
+  } catch (error) {
+    console.error("Could not persist project document:", error);
+    throw error;
   }
 }
 
 export async function deleteProjectData(): Promise<void> {
   try {
     await db.projectData.delete("default");
-  } catch {
-    // silent
+  } catch (error) {
+    console.error("Could not clear persisted project data:", error);
+    throw error;
   }
 }
 

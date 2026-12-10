@@ -15,7 +15,9 @@ async function submitAction(prev: FormState, formData: FormData): Promise<FormSt
   const apiKey = (formData.get("apiKey") as string)?.trim();
   const baseURL = (formData.get("baseURL") as string)?.trim();
   const model = (formData.get("model") as string)?.trim();
+  const pin = (formData.get("pin") as string) || "";
 
+  if (pin.length < 8) return { error: "Kata sandi minimal 8 karakter." };
   if (!apiKey) {
     return { error: "API Key tidak boleh kosong" };
   }
@@ -32,7 +34,7 @@ async function submitAction(prev: FormState, formData: FormData): Promise<FormSt
   }
 
   try {
-    await useApiKeyStore.getState().saveKey("", provider, apiKey, baseURL, model);
+    await useApiKeyStore.getState().saveKey(pin, provider, apiKey, baseURL, model);
     return null;
   } catch {
     return { error: "Gagal menyimpan key" };
@@ -40,8 +42,13 @@ async function submitAction(prev: FormState, formData: FormData): Promise<FormSt
 }
 
 export default function ByokModal() {
-  const { provider, apiKey, baseURL, model, isModalOpen, pinSet, setProvider, setApiKey, setBaseURL, setModel, closeModal } = useApiKeyStore();
+  const { provider, apiKey, baseURL, model, isModalOpen, setProvider, setApiKey, setBaseURL, setModel, closeModal } = useApiKeyStore();
   const [showKey, setShowKey] = useState(false);
+  const [pin, setPin] = useState("");
+  const [unlockPin, setUnlockPin] = useState("");
+  const [hasSavedKey, setHasSavedKey] = useState(false);
+  const [legacyKey, setLegacyKey] = useState(false);
+  const [isUnlocking, setIsUnlocking] = useState(false);
   const [localError, setLocalError] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -53,10 +60,21 @@ export default function ByokModal() {
   );
 
   const hasNoKey = !apiKey.trim() && isModalOpen;
+  const locked = hasSavedKey && !apiKey.trim();
 
   useEffect(() => {
-    if (typeof window !== "undefined" && localStorage.getItem("ai-project-architect-api-key-enc")) {
-      useApiKeyStore.getState().loadKey("");
+    if (typeof window === "undefined") return;
+    const saved = localStorage.getItem("ai-project-architect-api-key-enc");
+    queueMicrotask(() => {
+      setHasSavedKey(!!saved);
+      setLegacyKey(!!saved && !saved.startsWith("v2:"));
+    });
+    if (saved && !saved.startsWith("v2:")) {
+      // Previous versions used a blank PIN. Permit one-time unlock so the user
+      // can replace it with a password-protected key in Settings.
+      useApiKeyStore.getState().loadKey("").then((ok) => {
+        if (ok) { setHasSavedKey(false); useApiKeyStore.getState().openModal(); }
+      });
     }
   }, []);
 
@@ -76,23 +94,39 @@ export default function ByokModal() {
             Setup API Key
           </DialogTitle>
           <DialogDescription>
-            Pilih penyedia AI dan masukkan API Key. Key disimpan terenkripsi di browser Anda.
+            {locked ? "Buka API Key tersimpan dengan kata sandimu." : "Hubungkan provider. API Key disimpan terenkripsi di perangkat ini."}
           </DialogDescription>
         </DialogHeader>
 
-        <form
+        {locked && (
+          <form className="space-y-3 border-b border-border pb-5 mb-4" onSubmit={async (event) => {
+            event.preventDefault();
+            setIsUnlocking(true);
+            const ok = await useApiKeyStore.getState().loadKey(unlockPin);
+            setIsUnlocking(false);
+            if (!ok) setLocalError("Kata sandi tidak cocok.");
+            else { setLocalError(""); setUnlockPin(""); }
+          }}>
+            <label htmlFor="unlock-pin" className="text-sm font-medium">Kata sandi penyimpanan</label>
+            <Input id="unlock-pin" type="password" autoComplete="current-password" value={unlockPin} onChange={(event) => setUnlockPin(event.target.value)} placeholder="Kata sandi API Key" />
+            <Button type="submit" disabled={isUnlocking || !unlockPin} className="w-full">{isUnlocking ? "Membuka..." : "Buka API Key"}</Button>
+            <button type="button" onClick={() => { if (confirm("Ganti API Key lama? Kunci yang tersimpan akan dihapus.")) { useApiKeyStore.getState().clearKey(); setHasSavedKey(false); setLocalError(""); } }} className="text-xs text-muted-foreground underline underline-offset-4">Lupa kata sandi? Ganti API Key</button>
+            {localError && <p className="text-xs text-red-400" role="alert">{localError}</p>}
+          </form>
+        )}
+        {!locked && <form
           ref={formRef}
           onSubmit={async (e) => {
             e.preventDefault();
             const form = e.currentTarget;
             const fd = new FormData(form);
             const result = await submitAction(null, fd);
-            if (result?.error) {
-              setLocalError(result.error);
-            }
+            if (result?.error) setLocalError(result.error);
+            else { setLocalError(""); setPin(""); setHasSavedKey(false); setLegacyKey(false); }
           }}
           className="space-y-4"
         >
+          {legacyKey && <div className="rounded-md border border-amber-600/40 bg-amber-950/30 p-3 text-xs text-amber-100" role="status">API Key lama telah dibuka. Simpan ulang dengan kata sandi baru agar perlindungan aktif.</div>}
           <input type="hidden" name="provider" value={provider} />
           <input type="hidden" name="baseURL" value={baseURL} />
           <input type="hidden" name="model" value={model} />
@@ -211,6 +245,11 @@ export default function ByokModal() {
             )}
           </div>
 
+          <div className="space-y-1.5">
+            <label htmlFor="key-pin" className="text-sm font-medium">Kata sandi penyimpanan</label>
+            <Input id="key-pin" type="password" name="pin" autoComplete="new-password" minLength={8} required value={pin} onChange={(event) => setPin(event.target.value)} placeholder="Minimal 8 karakter" />
+            <p className="text-[11px] text-muted-foreground">Diperlukan setiap kali membuka kembali aplikasi. Jangan gunakan kata sandi yang mudah ditebak.</p>
+          </div>
           <Button type="submit" className="w-full">
             <Lock className="w-4 h-4" />
             Simpan API Key
@@ -219,7 +258,7 @@ export default function ByokModal() {
           <p className="text-[10px] text-muted-foreground text-center">
             Key dikirim langsung ke provider AI via header, tidak disimpan di server.
           </p>
-        </form>
+        </form>}
       </DialogContent>
     </Dialog>
   );

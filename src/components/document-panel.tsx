@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useProjectStore, STAGES, type StageData, type StageId } from "@/store/project";
 import { useApiKeyStore } from "@/store/api-key";
+import { setDocumentData } from "@/lib/db";
 import { useToast } from "@/components/toast";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { FileText, Download, Edit3, Eye, Trash2, Upload, RefreshCw, RotateCcw, ChevronDown } from "lucide-react";
@@ -31,7 +32,7 @@ function autoBackup() {
   }
 }
 
-function restoreFromAutoBackup(): boolean {
+async function restoreFromAutoBackup(): Promise<boolean> {
   try {
     const raw = localStorage.getItem(BACKUP_KEY);
     if (!raw) return false;
@@ -45,6 +46,7 @@ function restoreFromAutoBackup(): boolean {
       completedStages: (data.completedStages || []) as unknown as StageId[],
       activeStage: (data.activeStage ?? 0) as StageId,
     });
+    await setDocumentData(data.document || "");
     return true;
   } catch {
     return false;
@@ -64,7 +66,13 @@ function validateBackupSchema(data: unknown): data is {
   if (!obj.stages || typeof obj.stages !== "object") return false;
   if (typeof obj.document !== "string") return false;
   if (!Array.isArray(obj.completedStages)) return false;
-  if (typeof obj.activeStage !== "number") return false;
+  if (!Number.isInteger(obj.activeStage) || (obj.activeStage as number) < 0 || (obj.activeStage as number) > 5) return false;
+  if (!(obj.completedStages as unknown[]).every((stage) => Number.isInteger(stage) && (stage as number) >= 0 && (stage as number) <= 5)) return false;
+  for (const key of ["brand","prd","srs","sdd","ux","tasks"]) {
+    const stage = (obj.stages as Record<string, unknown>)[key];
+    if (!stage || typeof stage !== "object" || Array.isArray(stage)) return false;
+    if (!Object.values(stage).every((value) => typeof value === "string")) return false;
+  }
   return true;
 }
 
@@ -77,7 +85,6 @@ export default function DocumentPanel() {
   const [editText, setEditText] = useState("");
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
-  const pdfRef = useRef<HTMLIFrameElement>(null);
 
   const hasData = Object.values(stages).some((s) => Object.keys(s).length > 0) || docContent.length > 0;
 
@@ -102,7 +109,7 @@ export default function DocumentPanel() {
     if (savedBackup) {
       try {
         const parsed = JSON.parse(savedBackup);
-        setLastBackup(parsed.backedUpAt || null);
+        queueMicrotask(() => setLastBackup(parsed.backedUpAt || null));
       } catch {
         // ignore
       }
@@ -222,11 +229,11 @@ export default function DocumentPanel() {
     importRef.current?.click();
   };
 
-  const handleRestoreAutoBackup = () => {
-    const success = restoreFromAutoBackup();
+  const handleRestoreAutoBackup = async () => {
+    const success = await restoreFromAutoBackup();
     if (success) {
       show("Auto-backup restored!");
-      setTimeout(() => window.location.reload(), 500);
+      // Zustand already updates all subscribed components; do not reload during persistence.
     } else {
       show("No auto-backup found", "error");
     }
@@ -236,7 +243,7 @@ export default function DocumentPanel() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
         const text = evt.target?.result as string;
         const data = JSON.parse(text);
@@ -251,8 +258,8 @@ export default function DocumentPanel() {
           completedStages: (data.completedStages || []) as unknown as StageId[],
           activeStage: (data.activeStage ?? 0) as StageId,
         });
-        show("Backup restored! Reloading...");
-        setTimeout(() => window.location.reload(), 800);
+        await setDocumentData(data.document || "");
+        show("Backup berhasil dipulihkan.");
       } catch {
         show("Failed to parse backup file", "error");
       }
@@ -325,25 +332,35 @@ export default function DocumentPanel() {
   ];
 
   const MORE_ACTIONS = [
-    { label: "Backup (.fictify)", icon: Download, action: handleBackup },
-    { label: "Restore from file", icon: Upload, action: handleImport },
-    { label: "Restore auto-backup", icon: RefreshCw, action: handleRestoreAutoBackup },
-    { label: "Clear document", icon: Trash2, action: handleClear },
-    { label: "Reset project", icon: RotateCcw, action: handleReset, danger: true },
-  ];
+    { key: "backup", label: "Backup (.fictify)", icon: Download },
+    { key: "import", label: "Restore from file", icon: Upload },
+    { key: "restore", label: "Restore auto-backup", icon: RefreshCw },
+    { key: "clear", label: "Clear document", icon: Trash2 },
+    { key: "reset", label: "Reset project", icon: RotateCcw, danger: true },
+  ] as const;
+
+  const runMoreAction = (key: (typeof MORE_ACTIONS)[number]["key"]) => {
+    switch (key) {
+      case "backup": handleBackup(); break;
+      case "import": handleImport(); break;
+      case "restore": void handleRestoreAutoBackup(); break;
+      case "clear": handleClear(); break;
+      case "reset": handleReset(); break;
+    }
+  };
 
   return (
     <ErrorBoundary>
-      <div className="flex flex-col h-full max-md:pb-14">
-        <header className="border-b border-white/10 px-3 md:px-4 py-2 md:py-3">
+      <div className="flex flex-col h-full max-md:pb-0">
+        <header className="border-b border-[#cbd2c5] px-4 md:px-5 py-3 md:py-4 bg-[#f5f5ed]">
           <div className="flex items-center justify-between gap-1 md:gap-2">
             <div className="min-w-0 flex-1">
-              <h2 className="text-xs md:text-base font-semibold text-white/90 flex items-center gap-1.5 md:gap-2">
-                <FileText className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 text-purple-400/70" />
-                <span className="truncate leading-tight">Live Document</span>
+              <h2 className="text-sm md:text-base font-semibold text-[#243629] flex items-center gap-2">
+                <FileText className="w-4 h-4 shrink-0 text-[#517454]" />
+                <span className="truncate leading-tight">Blueprint <span className="font-normal opacity-60">/ Dokumen</span></span>
               </h2>
-              <p className="text-[9px] md:text-[11px] text-white/40 truncate leading-tight">
-                Stage {activeStage + 1}/6: <span className="text-purple-300/60">{stageInfo.label}</span>
+              <p className="text-[10px] md:text-[11px] text-[#627266] truncate leading-tight">
+                Tahap {activeStage + 1}/6: <span className="text-[#466c49]">{stageInfo.label}</span>
                 {lastBackup && <span className="ml-1.5 opacity-50 hidden md:inline">Auto-saved</span>}
               </p>
             </div>
@@ -351,11 +368,11 @@ export default function DocumentPanel() {
               <div className="flex items-center gap-0.5 md:gap-1 shrink-0" ref={dropdownRef}>
                 {isEditing ? (
                   <>
-                    <button onClick={handleSaveEdit} className="text-[10px] md:text-[11px] px-1.5 md:px-2.5 py-1 rounded-lg bg-purple-600/50 hover:bg-purple-600/70 text-white/90 flex items-center gap-0.5 md:gap-1 transition-colors shrink-0 whitespace-nowrap">
+                    <button onClick={handleSaveEdit} className="text-xs px-3 py-2 rounded-lg bg-[#365e40] text-white flex items-center gap-1 transition-colors shrink-0">
                       <Eye className="w-3 h-3" />
                       <span className="hidden md:inline">Save</span>
                     </button>
-                    <button onClick={handleCancelEdit} className="text-[10px] md:text-[11px] px-1.5 md:px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 transition-colors shrink-0 whitespace-nowrap">
+                    <button onClick={handleCancelEdit} className="text-xs px-3 py-2 rounded-lg bg-[#e2e9df] text-[#36553b] transition-colors shrink-0">
                       Cancel
                     </button>
                   </>
@@ -365,24 +382,24 @@ export default function DocumentPanel() {
                      * DESKTOP: all buttons visible
                      * MOBILE: only Edit + 2 dropdowns (Export + More)
                      */}
-                    <button onClick={handleEdit} className="p-1 md:px-2 md:py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Edit document">
+                    <button onClick={handleEdit} className="p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Edit document">
                       <Edit3 className="w-3.5 h-3.5 md:w-4 md:h-4" />
                     </button>
 
                     {/* Backup/Restore — desktop only */}
-                    <button onClick={handleBackup} className="hidden md:flex p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Backup (.fictify)">
+                    <button onClick={handleBackup} className="hidden md:flex p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Backup (.fictify)">
                       <Download className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleImport} className="hidden md:flex p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Restore from backup">
+                    <button onClick={handleImport} className="hidden md:flex p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Restore from backup">
                       <Upload className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleRestoreAutoBackup} className="hidden md:flex p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Restore auto-backup">
+                    <button onClick={handleRestoreAutoBackup} className="hidden md:flex p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Restore auto-backup">
                       <RefreshCw className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleClear} className="hidden md:flex p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0" title="Clear document">
+                    <button onClick={handleClear} className="hidden md:flex p-2 rounded-lg bg-[#e4ebdd] hover:bg-[#d5e1d2] text-[#406449] transition-colors shrink-0" title="Clear document">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                    <button onClick={handleReset} className="hidden md:flex p-1.5 rounded-lg bg-red-950/50 hover:bg-red-950/70 text-red-400 hover:text-red-300 transition-colors shrink-0" title="Reset seluruh project">
+                    <button onClick={handleReset} className="hidden md:flex p-2 rounded-lg bg-[#f4e4e0] hover:bg-[#edd3cb] text-[#a13c33] transition-colors shrink-0" title="Reset seluruh project">
                       <RotateCcw className="w-3.5 h-3.5" />
                     </button>
 
@@ -390,22 +407,22 @@ export default function DocumentPanel() {
                     <div className="relative">
                       <button
                         onClick={() => toggleDropdown("export")}
-                        className="px-1.5 md:px-2.5 py-1 md:py-1.5 rounded-lg bg-purple-600/40 hover:bg-purple-600/60 text-purple-200 flex items-center gap-0.5 md:gap-1 transition-colors shrink-0 whitespace-nowrap"
+                        className="px-2.5 py-2 rounded-lg bg-[#355a3d] hover:bg-[#254a2e] text-white flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
                       >
                         <Download className="w-3 h-3 md:w-3.5 md:h-3.5" />
                         <span className="hidden md:inline text-[11px]">Export</span>
                         <ChevronDown className={`w-2 h-2 md:w-2.5 md:h-2.5 transition-transform ${openDropdown === "export" ? "rotate-180" : ""}`} />
                       </button>
                       {openDropdown === "export" && (
-                        <div className="absolute right-0 top-full mt-1 z-50 min-w-[130px] md:min-w-[140px] bg-slate-900/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl shadow-purple-950/30 overflow-hidden scale-in">
+                        <div className="absolute right-0 top-full mt-1 z-50 min-w-[145px] bg-[#fffef9] border border-[#c8d1c3] rounded-lg shadow-xl overflow-hidden">
                           {EXPORT_FORMATS.map((fmt, idx) => (
                             <button
                               key={fmt.key}
                               onClick={() => { handleExport(fmt.key); setOpenDropdown(null); }}
-                              className="w-full flex items-center gap-2 px-2.5 md:px-3 py-1.5 md:py-2 text-[10px] md:text-xs text-white/70 hover:text-white hover:bg-white/5 transition-all duration-200 text-left fade-in"
+                              className="w-full flex items-center gap-2 px-3 py-2.5 text-xs text-[#35503a] hover:bg-[#e6eee2] transition-colors text-left"
                               style={{ animationDelay: `${idx * 0.04}s` }}
                             >
-                              <span className="font-mono text-purple-300 w-7 md:w-8">{fmt.icon}</span>
+                              <span className="font-mono text-[#5a765a] w-8">{fmt.icon}</span>
                               <span className="hidden md:inline">{fmt.label}</span>
                               <span className="md:hidden">{fmt.icon}</span>
                             </button>
@@ -418,23 +435,23 @@ export default function DocumentPanel() {
                     <div className="relative md:hidden">
                       <button
                         onClick={() => toggleDropdown("more")}
-                        className="p-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white/80 transition-colors shrink-0"
+                        className="p-2 rounded-lg bg-[#e1e9dc] hover:bg-[#d3e1d0] text-[#3a5e42] transition-colors shrink-0"
                         title="More actions"
                       >
                         <ChevronDown className={`w-3.5 h-3.5 transition-transform ${openDropdown === "more" ? "rotate-180" : ""}`} />
                       </button>
                       {openDropdown === "more" && (
-                        <div className="absolute right-0 top-full mt-1 z-50 min-w-[150px] bg-slate-900/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl shadow-purple-950/30 overflow-hidden scale-in">
+                        <div className="absolute right-0 top-full mt-1 z-50 min-w-[160px] bg-[#fffef9] border border-[#c8d1c3] rounded-lg shadow-xl overflow-hidden">
                           {MORE_ACTIONS.map((act, idx) => {
                             const Icon = act.icon;
                             return (
                               <button
                                 key={act.label}
-                                onClick={() => { act.action(); setOpenDropdown(null); }}
+                                onClick={() => { runMoreAction(act.key); setOpenDropdown(null); }}
                                 className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-all duration-200 text-left fade-in ${
-                                  (act as any).danger
+                                  ("danger" in act && act.danger)
                                     ? "text-red-400 hover:text-red-300 hover:bg-red-950/30"
-                                    : "text-white/70 hover:text-white hover:bg-white/5"
+                                    : "text-[#39523b] hover:bg-[#e4ede0]"
                                 }`}
                                 style={{ animationDelay: `${idx * 0.04}s` }}
                               >
@@ -453,7 +470,7 @@ export default function DocumentPanel() {
           </div>
         </header>
 
-        <div className="flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-2 border-b border-white/5 overflow-x-auto scrollbar-none">
+        <div className="flex items-center gap-2 px-4 md:px-5 py-3 border-b border-[#d2d8ca] bg-[#f1f2e9] overflow-x-auto scrollbar-none">
           {STAGES.map((s) => {
             const entry = stageDataEntries[s.id];
             const isComplete = entry?.hasData;
@@ -462,14 +479,16 @@ export default function DocumentPanel() {
                 key={s.id}
                 onClick={() => setActiveStage(s.id)}
                 className={cn(
-                  "h-6 md:h-7 w-6 md:w-7 rounded-full flex items-center justify-center text-[9px] md:text-[10px] font-medium transition-all duration-300 shrink-0 hover:scale-110 active:scale-95",
+                  "h-7 md:h-8 min-w-7 md:min-w-8 rounded-md flex items-center justify-center text-[10px] font-semibold transition-colors shrink-0",
                   s.id === activeStage
-                    ? "bg-gradient-to-br from-purple-600 to-purple-700 text-white ring-2 ring-purple-400/30 shadow-lg shadow-purple-950/30"
+                    ? "bg-[#375b3f] text-white"
                     : isComplete
-                    ? "bg-purple-600/20 text-purple-300/70 hover:bg-purple-600/30 cursor-pointer border border-purple-500/20"
-                    : "bg-white/5 text-white/30 hover:bg-white/10 cursor-pointer"
+                    ? "bg-[#d6e4cf] text-[#345b3a] hover:bg-[#c9ddc1] border border-[#b4c7ad]"
+                    : "bg-[#e4e7db] text-[#7d8b7a] hover:bg-[#d8e2d2]"
                 )}
                 title={s.label}
+                aria-label={`Tahap ${s.id + 1}: ${s.label}`}
+                aria-current={activeStage === s.id ? "step" : undefined}
               >
                 {s.id + 1}
               </button>
@@ -479,24 +498,24 @@ export default function DocumentPanel() {
 
         <input ref={importRef} type="file" accept=".fictify,.json" onChange={handleFileChange} className="hidden" />
 
-          <div className="flex-1 overflow-y-auto p-3 md:p-5">
-          {!apiKey ? (
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-7 bg-[#e9e7de]">
+          {!apiKey && !hasData ? (
             <div className="flex items-center justify-center h-full fade-in">
               <div className="text-center">
-                <div className="w-12 h-12 mx-auto mb-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center float-animation">
-                  <FileText className="w-6 h-6 text-white/20" />
+                <div className="w-12 h-12 mx-auto mb-3 rounded-xl bg-[#dce4d5] border border-[#c1d1b8] flex items-center justify-center">
+                  <FileText className="w-6 h-6 text-[#587558]" />
                 </div>
-                <p className="text-sm text-white/40">Set your API Key to begin.</p>
+                <p className="text-sm text-[#6e7d71]">Atur API Key untuk memulai.</p>
               </div>
             </div>
           ) : !hasData ? (
             <div className="flex items-center justify-center h-full fade-in">
               <div className="text-center max-w-sm">
-                <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-purple-600/10 border border-purple-500/20 flex items-center justify-center float-animation">
-                  <FileText className="w-7 h-7 text-purple-400/50" />
+                <div className="w-14 h-14 mx-auto mb-5 rounded-xl bg-[#dae2d3] border border-[#bccab6] flex items-center justify-center">
+                  <FileText className="w-6 h-6 text-[#617e60]" />
                 </div>
-                <p className="text-sm font-medium text-white/70 mb-1">Belum ada dokumen</p>
-                <p className="text-xs text-white/40 leading-relaxed">
+                <p className="text-lg font-semibold text-[#2d4030] mb-2">Dokumen masih kosong</p>
+                <p className="text-sm text-[#657367] leading-relaxed">
                   Mulai percakapan di panel kiri. Dokumen akan muncul di sini secara real-time.
                 </p>
               </div>
@@ -505,10 +524,10 @@ export default function DocumentPanel() {
             <textarea
               value={editText}
               onChange={(e) => setEditText(e.target.value)}
-              className="w-full h-full min-h-[300px] bg-transparent text-sm text-white/80 font-mono leading-relaxed outline-none resize-none"
+              className="w-full h-full min-h-[300px] bg-[#fffef9] border border-[#ccd4c8] rounded-md p-5 text-sm text-[#293b2e] font-mono leading-relaxed outline-none resize-none"
             />
           ) : (
-            <article className="prose prose-sm prose-invert max-w-none fade-in">
+            <article className="prose prose-sm max-w-none fade-in">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{docContent}</ReactMarkdown>
             </article>
           )}
