@@ -7,19 +7,12 @@ import { buildProjectContext, getSafeSummaries } from "@/lib/context-engine";
 import { rateLimit } from "@/lib/rate-limit";
 import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
 import { searchWeb, buildWebEvidence, WebSearchError } from "@/lib/web-research";
+import { diagnoseProviderError, diagnoseEmptyOutput, makeCompactSystemPrompt } from "@/lib/generation-resilience";
 
 // This endpoint deliberately streams visible errors as a final marker.
 // The provider may fail *after* HTTP 200; a raw toTextStreamResponse can appear empty.
 const STREAM_ERROR = "[[APA_GENERATION_ERROR]]";
 
-function publicError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  if (/rate.?limit|too many requests|quota|429/i.test(message)) return "Batas permintaan atau kuota provider AI tercapai. Coba lagi setelah batasnya pulih.";
-  if (/context.length|maximum context|token.limit|too many tokens|input.tokens|prompt is too long/i.test(message)) return "Konteks terlalu panjang untuk model AI. Coba ulang dengan konteks ringkas.";
-  if (/unauthorized|invalid.api.key|authentication|401|403/i.test(message)) return "API Key tidak valid atau provider menolak akses.";
-  if (/timeout|timed.out|network|connection|fetch failed/i.test(message)) return "Koneksi ke provider terputus atau waktu habis.";
-  return "Model AI tidak mengirim hasil. Periksa kuota, kompatibilitas model, atau coba lagi.";
-}
 export async function POST(req: Request) {
   try {
     const apiKey = req.headers.get("x-api-key") || "";
@@ -77,7 +70,9 @@ export async function POST(req: Request) {
         throw error;
       }
     }
-    const systemPrompt = getPipelineSystemPrompt(stageIndex, true, summaries) +
+    const systemPrompt = (compactMode === true && stageIndex >= 0
+      ? makeCompactSystemPrompt(stageIndex)
+      : getPipelineSystemPrompt(stageIndex, true, summaries)) +
       (evidence ? "\n\n" + evidence : "") +
       (stageIndex === -1
         ? (webSearch === true ? "\n\nGunakan hanya hasil pencarian web terlampir sebagai sumber eksternal. Jika kosong, jelaskan bahwa tidak ada hasil yang dapat diverifikasi. Cantumkan judul dan URL dari sumber yang benar-benar tersedia pada bagian Sumber. Jangan mengarang verifikasi." : "\n\nTidak ada alat browsing di endpoint ini. Jangan mengarang kompetitor atau angka pasar; tandai asumsi dan hal yang perlu diverifikasi.")
@@ -115,6 +110,8 @@ export async function POST(req: Request) {
       async start(controller) {
         let receivedText = false;
         let failed = false;
+        let hadReasoning = false;
+        let finishReason: string | undefined;
         try {
           for await (const part of result.fullStream) {
             if (part.type === "text-delta") {
@@ -122,18 +119,27 @@ export async function POST(req: Request) {
                 receivedText = true;
                 controller.enqueue(encoder.encode(part.text));
               }
+            } else if (part.type === "reasoning-delta") {
+              hadReasoning = true;
+            } else if (part.type === "finish-step") {
+              finishReason = part.finishReason;
             } else if (part.type === "error") {
               failed = true;
-              controller.enqueue(encoder.encode("\n" + STREAM_ERROR + publicError(part.error)));
+              const diagnostic = diagnoseProviderError(part.error);
+              console.warn("Generation provider failure", { provider, stageIndex, code: diagnostic.code });
+              controller.enqueue(encoder.encode("\n" + STREAM_ERROR + diagnostic.message));
               break;
             }
           }
           if (!receivedText && !failed) {
-            controller.enqueue(encoder.encode("\n" + STREAM_ERROR + "Provider mengembalikan respons kosong. Coba model lain atau ulangi tahap ini."));
+            const diagnostic = diagnoseEmptyOutput(finishReason, hadReasoning);
+            console.warn("Generation finished without text", { provider, stageIndex, finishReason, hadReasoning, code: diagnostic.code });
+            controller.enqueue(encoder.encode("\n" + STREAM_ERROR + diagnostic.message));
           }
         } catch (error) {
-          console.error("Generation stream failure:", error instanceof Error ? error.name : "Unknown");
-          controller.enqueue(encoder.encode("\n" + STREAM_ERROR + publicError(error)));
+          const diagnostic = diagnoseProviderError(error);
+          console.warn("Generation stream failed", { provider, stageIndex, code: diagnostic.code });
+          controller.enqueue(encoder.encode("\n" + STREAM_ERROR + diagnostic.message));
         } finally {
           controller.close();
         }
