@@ -103,6 +103,26 @@ export default function ChatPanel() {
   const { activeStage, completedStages, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
   const { show } = useToast();
   const { enabled: webResearchEnabled, setEnabled: setWebResearchEnabled } = useWebResearchStore();
+  const [webStatus, setWebStatus] = useState<"checking" | "ready" | "unavailable">("checking");
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [diagnosticMessage, setDiagnosticMessage] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/web-status", { cache: "no-store", signal: controller.signal })
+      .then((response) => response.ok ? response.json() : { available: false })
+      .then((body: { available?: boolean }) => {
+        if (controller.signal.aborted) return;
+        const ready = body.available === true;
+        setWebStatus(ready ? "ready" : "unavailable");
+        if (!ready) useWebResearchStore.getState().setEnabled(false);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setWebStatus("unavailable");
+        useWebResearchStore.getState().setEnabled(false);
+      });
+    return () => controller.abort();
+  }, []);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
@@ -285,10 +305,13 @@ export default function ChatPanel() {
     const { apiKey: key, provider: prov, baseURL: burl, model: mdl } = useApiKeyStore.getState();
 
     // Market notes are optional; do not repeat market research while resuming.
-    if (!resume) setAutoProgress({ current: 0, label: "🔍 Riset Kompetitor & Pasar" });
+    if (!resume && webStatus === "ready" && useWebResearchStore.getState().enabled) setAutoProgress({ current: 0, label: "Riset kompetitor dan pasar" });
 
     let competitiveContext = "";
-    if (!resume) try {
+    // Optional web research runs only when its backend is configured and enabled.
+    // Do not spend extra model calls on unsourced competitor guesses.
+    const webReady = webStatus === "ready" && useWebResearchStore.getState().enabled;
+    if (!resume && webReady) try {
       const compRes = await fetch("/api/generate", {
         method: "POST",
         headers: {
@@ -490,7 +513,11 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
       <div className="flex items-center justify-between gap-3 border-b border-[#344238] px-4 py-2.5">
         <div className="min-w-0">
           <p className="text-xs font-medium text-[#dce6d8]">Riset internet</p>
-          <p className="text-[10px] text-[#8da392]">Opsional · cari sumber nyata saat bertanya atau membuat riset kompetitor</p>
+          <p className="text-[10px] text-[#8da392]">
+            {webStatus === "checking" ? "Memeriksa sambungan pencarian..."
+              : webStatus === "unavailable" ? "Belum tersambung ke Brave Search di Vercel"
+              : "Opsional · pencarian sungguhan dengan sumber"}
+          </p>
         </div>
         <button
           type="button"
@@ -498,7 +525,8 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
           aria-checked={webResearchEnabled}
           aria-label="Aktifkan riset internet"
           onClick={() => setWebResearchEnabled(!webResearchEnabled)}
-          disabled={isAutoRunning || isLoading}
+          disabled={isAutoRunning || isLoading || webStatus !== "ready"}
+          title={webStatus === "unavailable" ? "Tambahkan BRAVE_SEARCH_API_KEY ke Vercel untuk mengaktifkan pencarian." : undefined}
           className={cn(
             "flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40",
             webResearchEnabled
@@ -506,7 +534,7 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
               : "border-[#526252] bg-[#26332a] text-[#c2d0be]"
           )}
         >
-          {webResearchEnabled ? "Web aktif" : "Web mati"}
+          {webStatus === "checking" ? "Memeriksa" : webStatus === "unavailable" ? "Belum siap" : webResearchEnabled ? "Web aktif" : "Web mati"}
         </button>
       </div>
 
