@@ -449,7 +449,7 @@ export default function DocumentPanel() {
                                 key={act.label}
                                 onClick={() => { runMoreAction(act.key); setOpenDropdown(null); }}
                                 className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-all duration-200 text-left fade-in ${
-                                  act.danger
+                                  ("danger" in act && act.danger)
                                     ? "text-red-400 hover:text-red-300 hover:bg-red-950/30"
                                     : "text-[#39523b] hover:bg-[#e4ede0]"
                                 }`}
