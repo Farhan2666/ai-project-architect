@@ -21,6 +21,9 @@ class ProjectDatabase extends Dexie {
     this.version(DB_VERSION).stores({
       [STORE_NAME]: "id",
     });
+    // Dexie does not map a table named "project-data" to the property projectData.
+    // Bind it explicitly so existing IndexedDB data stays available without migration.
+    this.projectData = this.table(STORE_NAME) as EntityTable<ProjectRecord, "id">;
   }
 }
 
