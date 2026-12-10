@@ -3,6 +3,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { getPipelineSystemPrompt } from "@/utils/pipeline";
+import { buildProjectContext, getSafeSummaries } from "@/lib/context-engine";
 import { rateLimit } from "@/lib/rate-limit";
 import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
 
@@ -16,7 +17,7 @@ export async function POST(req: Request) {
     const baseURL = req.headers.get("x-base-url") || undefined;
     const model = req.headers.get("x-model") || "gpt-4o";
 
-    const { prompt, stage, previousStageSummaries } = await req.json();
+    const { prompt, stage, previousStageSummaries, projectName } = await req.json();
 
     if (stage !== undefined && (!Number.isInteger(stage) || stage < -1 || stage > 5)) {
       return Response.json({ error: "Stage tidak valid" }, { status: 400 });
@@ -53,7 +54,18 @@ export async function POST(req: Request) {
     // Untuk stage 0–5, pakai system prompt spesifik per stage
     // Gunakan isMagicMode = true agar AI langsung menghasilkan dokumen final tanpa interaksi
     const stageIndex = typeof stage === "number" ? stage : 0;
-    const systemPrompt = getPipelineSystemPrompt(stageIndex, true, previousStageSummaries);
+    const summaries = getSafeSummaries(previousStageSummaries);
+    const systemPrompt = getPipelineSystemPrompt(stageIndex, true, summaries) +
+      (stageIndex === -1
+        ? "\n\nTidak ada alat browsing di endpoint ini. Jangan mengarang kompetitor atau angka pasar; tandai asumsi dan hal yang perlu diverifikasi."
+        : "\n\n" + buildProjectContext({
+            stage: stageIndex,
+            summaries,
+            appName: typeof projectName === "string" ? projectName.slice(0, 120) : "",
+            maxChars: 7_000,
+          }) +
+          "\n\nPemeriksaan kualitas internal: pastikan setiap bagian spesifik, konsisten dengan tahap sebelumnya, punya contoh konkret dan ID yang stabil. " +
+          "Jangan mengubah keputusan yang telah ditetapkan tanpa alasan; bedakan fakta dan asumsi.");
 
     let llmModel;
     if (config.sdkType === "anthropic") {
