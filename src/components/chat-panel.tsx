@@ -82,8 +82,14 @@ async function readPlainStream(res: Response): Promise<string> {
     if (done) break;
     fullText += decoder.decode(value, { stream: true });
   }
-  // Flush decoder
+  // Flush decoder, then detect errors emitted after the server returned HTTP 200.
   fullText += decoder.decode();
+  const marker = "[[APA_GENERATION_ERROR]]";
+  const position = fullText.indexOf(marker);
+  if (position !== -1) {
+    const detail = fullText.slice(position + marker.length).trim();
+    throw new Error(detail || "Provider gagal menghasilkan dokumen.");
+  }
   return fullText.trim();
 }
 
