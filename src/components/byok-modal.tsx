@@ -87,8 +87,8 @@ export default function ByokModal() {
         }
       }}
     >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-md max-sm:top-[max(0.75rem,env(safe-area-inset-top))] max-sm:translate-y-0 max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:overflow-y-auto max-sm:overscroll-contain max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] max-sm:[-webkit-overflow-scrolling:touch]">
+        <DialogHeader className="max-sm:sticky max-sm:top-0 max-sm:z-10 max-sm:-mx-1 max-sm:bg-popover max-sm:px-1 max-sm:pb-3">
           <DialogTitle className="flex items-center gap-2">
             <Key className="w-5 h-5" />
             Setup API Key
@@ -109,7 +109,7 @@ export default function ByokModal() {
           }}>
             <label htmlFor="unlock-pin" className="text-sm font-medium">Kata sandi penyimpanan</label>
             <Input id="unlock-pin" type="password" autoComplete="current-password" value={unlockPin} onChange={(event) => setUnlockPin(event.target.value)} placeholder="Kata sandi API Key" />
-            <Button type="submit" disabled={isUnlocking || !unlockPin} className="w-full">{isUnlocking ? "Membuka..." : "Buka API Key"}</Button>
+            <Button type="submit" disabled={isUnlocking || !unlockPin} className="w-full max-sm:min-h-11">{isUnlocking ? "Membuka..." : "Buka API Key"}</Button>
             <button type="button" onClick={() => { if (confirm("Ganti API Key lama? Kunci yang tersimpan akan dihapus.")) { useApiKeyStore.getState().clearKey(); setHasSavedKey(false); setLocalError(""); } }} className="text-xs text-muted-foreground underline underline-offset-4">Lupa kata sandi? Ganti API Key</button>
             {localError && <p className="text-xs text-red-400" role="alert">{localError}</p>}
           </form>
@@ -124,7 +124,7 @@ export default function ByokModal() {
             if (result?.error) setLocalError(result.error);
             else { setLocalError(""); setPin(""); setHasSavedKey(false); setLegacyKey(false); }
           }}
-          className="space-y-4"
+          className="space-y-4 max-sm:pb-2"
         >
           {legacyKey && <div className="rounded-md border border-amber-600/40 bg-amber-950/30 p-3 text-xs text-amber-100" role="status">API Key lama telah dibuka. Simpan ulang dengan kata sandi baru agar perlindungan aktif.</div>}
           <input type="hidden" name="provider" value={provider} />
@@ -250,7 +250,7 @@ export default function ByokModal() {
             <Input id="key-pin" type="password" name="pin" autoComplete="new-password" minLength={8} required value={pin} onChange={(event) => setPin(event.target.value)} placeholder="Minimal 8 karakter" />
             <p className="text-[11px] text-muted-foreground">Diperlukan setiap kali membuka kembali aplikasi. Jangan gunakan kata sandi yang mudah ditebak.</p>
           </div>
-          <Button type="submit" className="w-full">
+          <Button type="submit" className="w-full max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:min-h-11 max-sm:shadow-[0_0_0_10px_var(--popover)]">
             <Lock className="w-4 h-4" />
             Simpan API Key
           </Button>
