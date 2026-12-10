@@ -42,7 +42,7 @@ async function submitAction(prev: FormState, formData: FormData): Promise<FormSt
 }
 
 export default function ByokModal() {
-  const { provider, apiKey, baseURL, model, isModalOpen, pinSet, setProvider, setApiKey, setBaseURL, setModel, closeModal } = useApiKeyStore();
+  const { provider, apiKey, baseURL, model, isModalOpen, setProvider, setApiKey, setBaseURL, setModel, closeModal } = useApiKeyStore();
   const [showKey, setShowKey] = useState(false);
   const [pin, setPin] = useState("");
   const [unlockPin, setUnlockPin] = useState("");
@@ -65,8 +65,10 @@ export default function ByokModal() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const saved = localStorage.getItem("ai-project-architect-api-key-enc");
-    setHasSavedKey(!!saved);
-    setLegacyKey(!!saved && !saved.startsWith("v2:"));
+    queueMicrotask(() => {
+      setHasSavedKey(!!saved);
+      setLegacyKey(!!saved && !saved.startsWith("v2:"));
+    });
     if (saved && !saved.startsWith("v2:")) {
       // Previous versions used a blank PIN. Permit one-time unlock so the user
       // can replace it with a password-protected key in Settings.
