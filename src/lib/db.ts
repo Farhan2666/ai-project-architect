@@ -53,16 +53,18 @@ export async function setDocumentData(document: string): Promise<void> {
       document,
       id: "default",
     });
-  } catch {
-    // silent
+  } catch (error) {
+    console.error("Could not persist project document:", error);
+    throw error;
   }
 }
 
 export async function deleteProjectData(): Promise<void> {
   try {
     await db.projectData.delete("default");
-  } catch {
-    // silent
+  } catch (error) {
+    console.error("Could not clear persisted project data:", error);
+    throw error;
   }
 }
 
