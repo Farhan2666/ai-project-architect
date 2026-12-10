@@ -339,6 +339,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
             prompt: stagePrompt,
             previousStageSummaries: generatedSummaries,
             projectName: useProjectStore.getState().appName,
+            marketNotes: competitiveContext,
           }),
         });
 
@@ -369,6 +370,7 @@ Format output dalam Markdown yang rapi dengan heading jelas. Jelaskan bahwa hasi
                   prompt: buildRepairRequest(i, ideaText, fullText, firstPass),
                   previousStageSummaries: generatedSummaries,
                   projectName: useProjectStore.getState().appName,
+                  marketNotes: competitiveContext,
                 }),
               });
               if (repaired.ok) {
