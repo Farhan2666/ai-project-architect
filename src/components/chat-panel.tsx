@@ -103,6 +103,26 @@ export default function ChatPanel() {
   const { activeStage, completedStages, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
   const { show } = useToast();
   const { enabled: webResearchEnabled, setEnabled: setWebResearchEnabled } = useWebResearchStore();
+  const [webStatus, setWebStatus] = useState<"checking" | "ready" | "unavailable">("checking");
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [diagnosticMessage, setDiagnosticMessage] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/web-status", { cache: "no-store", signal: controller.signal })
+      .then((response) => response.ok ? response.json() : { available: false })
+      .then((body: { available?: boolean }) => {
+        if (controller.signal.aborted) return;
+        const ready = body.available === true;
+        setWebStatus(ready ? "ready" : "unavailable");
+        if (!ready) useWebResearchStore.getState().setEnabled(false);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setWebStatus("unavailable");
+        useWebResearchStore.getState().setEnabled(false);
+      });
+    return () => controller.abort();
+  }, []);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
@@ -114,6 +134,7 @@ export default function ChatPanel() {
   // State untuk fitur Auto Generate All
   const [isAutoRunning, setIsAutoRunning] = useState(false);
   const [autoError, setAutoError] = useState<string | null>(null);
+  const [hasSavedIdea, setHasSavedIdea] = useState(() => typeof window !== "undefined" && Boolean(window.localStorage.getItem(IDEA_STORAGE_KEY)));
   const [autoProgress, setAutoProgress] = useState<{ current: number; label: string } | null>(null);
   const stageInfo = STAGES[activeStage];
   const suggestions = STAGE_SUGGESTIONS[activeStage];
@@ -276,7 +297,7 @@ export default function ChatPanel() {
     if (!ideaText || !apiKey || isAutoRunning) return;
 
     if (!resume && project.document.trim() && !window.confirm("Dokumen lama sudah ada. Auto Generate akan menambahkan konten baru ke dokumen tersebut. Lanjutkan?")) return;
-    if (!resume) localStorage.setItem(IDEA_STORAGE_KEY, ideaText.slice(0, 8_000));
+    if (!resume) { localStorage.setItem(IDEA_STORAGE_KEY, ideaText.slice(0, 8_000)); setHasSavedIdea(true); }
     setIsAutoRunning(true);
     setAutoError(null);
     if (!resume) setInput("");
@@ -285,10 +306,13 @@ export default function ChatPanel() {
     const { apiKey: key, provider: prov, baseURL: burl, model: mdl } = useApiKeyStore.getState();
 
     // Market notes are optional; do not repeat market research while resuming.
-    if (!resume) setAutoProgress({ current: 0, label: "🔍 Riset Kompetitor & Pasar" });
+    if (!resume && webStatus === "ready" && useWebResearchStore.getState().enabled) setAutoProgress({ current: 0, label: "Riset kompetitor dan pasar" });
 
     let competitiveContext = "";
-    if (!resume) try {
+    // Optional web research runs only when its backend is configured and enabled.
+    // Do not spend extra model calls on unsourced competitor guesses.
+    const webReady = webStatus === "ready" && useWebResearchStore.getState().enabled;
+    if (!resume && webReady) try {
       const compRes = await fetch("/api/generate", {
         method: "POST",
         headers: {
@@ -460,6 +484,30 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
     }
   }, [input, apiKey, isAutoRunning, updateStageData, markStageComplete, appendDocument, setAppName, setActiveStage, show]);
 
+  const handleDiagnose = async () => {
+    if (diagnosticBusy || !apiKey) return;
+    setDiagnosticBusy(true);
+    setDiagnosticMessage("");
+    const key = useApiKeyStore.getState();
+    try {
+      const result = await fetch("/api/diagnose", {
+        method: "POST",
+        headers: {
+          "x-api-key": key.apiKey,
+          "x-provider": key.provider,
+          "x-model": key.model,
+          "x-base-url": key.baseURL || "",
+        },
+      });
+      const data: { ok?: boolean; message?: string } = await result.json();
+      setDiagnosticMessage(data.message || (result.ok ? "Tes selesai." : "Gagal menghubungi server."));
+    } catch {
+      setDiagnosticMessage("Tidak bisa menghubungi server. Periksa koneksi internet lalu coba lagi.");
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  };
+
   const noKey = !apiKey;
 
   return (
@@ -490,7 +538,11 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
       <div className="flex items-center justify-between gap-3 border-b border-[#344238] px-4 py-2.5">
         <div className="min-w-0">
           <p className="text-xs font-medium text-[#dce6d8]">Riset internet</p>
-          <p className="text-[10px] text-[#8da392]">Opsional · cari sumber nyata saat bertanya atau membuat riset kompetitor</p>
+          <p className="text-[10px] text-[#8da392]">
+            {webStatus === "checking" ? "Memeriksa sambungan pencarian..."
+              : webStatus === "unavailable" ? "Belum tersambung ke Brave Search di Vercel"
+              : "Opsional · pencarian sungguhan dengan sumber"}
+          </p>
         </div>
         <button
           type="button"
@@ -498,7 +550,8 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
           aria-checked={webResearchEnabled}
           aria-label="Aktifkan riset internet"
           onClick={() => setWebResearchEnabled(!webResearchEnabled)}
-          disabled={isAutoRunning || isLoading}
+          disabled={isAutoRunning || isLoading || webStatus !== "ready"}
+          title={webStatus === "unavailable" ? "Tambahkan BRAVE_SEARCH_API_KEY ke Vercel untuk mengaktifkan pencarian." : undefined}
           className={cn(
             "flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40",
             webResearchEnabled
@@ -506,17 +559,30 @@ Format output Markdown rapi, sertakan bagian Sumber jika bukti web tersedia. Jik
               : "border-[#526252] bg-[#26332a] text-[#c2d0be]"
           )}
         >
-          {webResearchEnabled ? "Web aktif" : "Web mati"}
+          {webStatus === "checking" ? "Memeriksa" : webStatus === "unavailable" ? "Belum siap" : webResearchEnabled ? "Web aktif" : "Web mati"}
         </button>
       </div>
 
-      {autoError && !isAutoRunning && <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">{autoError}</div>}
-      {!isAutoRunning && !isLoading && apiKey && completedStages.length > 0 && completedStages.length < 6 && (
+      {autoError && !isAutoRunning && (
+        <div role="alert" className="mx-4 mt-3 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">
+          <p>{autoError}</p>
+          <button
+            type="button"
+            onClick={() => void handleDiagnose()}
+            disabled={diagnosticBusy || !apiKey}
+            className="mt-2 rounded-md border border-amber-400/40 px-3 py-2 font-medium text-amber-100 disabled:opacity-50"
+          >
+            {diagnosticBusy ? "Memeriksa model..." : "Tes koneksi model"}
+          </button>
+          {diagnosticMessage && <p className="mt-2 text-xs text-amber-100">{diagnosticMessage}</p>}
+        </div>
+      )}
+      {!isAutoRunning && !isLoading && apiKey && completedStages.length < 6 && (completedStages.length > 0 || hasSavedIdea) && (
         <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-[#53674c] bg-[#2c3a2f] px-3 py-3">
-          <span className="text-xs text-[#d4e3cb]">{completedStages.length}/6 tahap selesai. Lanjutkan tanpa mengulang hasil sebelumnya.</span>
+          <span className="text-xs text-[#d4e3cb]">{completedStages.length === 0 ? "Pembuatan belum berhasil. Coba lagi dari tahap pertama tanpa mengetik ide ulang." : `${completedStages.length}/6 tahap selesai. Lanjutkan tanpa mengulang hasil sebelumnya.`}</span>
           <button type="button" onClick={() => void handleAutoGenerateAll(true)}
             className="shrink-0 rounded-lg bg-[#c2d8aa] px-3 py-2 text-xs font-semibold text-[#1c2c21]">
-            Lanjutkan
+            {completedStages.length === 0 ? "Coba lagi" : "Lanjutkan"}
           </button>
         </div>
       )}
