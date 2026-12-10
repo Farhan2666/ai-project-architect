@@ -5,6 +5,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { getPipelineSystemPrompt } from "@/utils/pipeline";
 import { rateLimit } from "@/lib/rate-limit";
 import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
+import { classifyProviderFailure } from "@/lib/provider-diagnostics";
 
 type ClientMessage = { role?: string; content?: string; parts?: Array<{ type?: string; text?: string }> };
 
@@ -101,9 +102,17 @@ export async function POST(req: Request) {
       model: llmModel,
       system: fullSystem,
       messages: coreMessages,
+      maxRetries: 0,
+      onError({ error }) {
+        const diagnostic = classifyProviderFailure(error);
+        console.warn("Chat provider failure", { provider, model: modelName, issue: diagnostic.code });
+      },
     });
 
-    const response = result.toUIMessageStreamResponse();
+    // Without onError, the AI SDK hides the reason behind "An error occurred".
+    const response = result.toUIMessageStreamResponse({
+      onError: (error) => classifyProviderFailure(error).message,
+    });
     const headers = new Headers(response.headers);
     headers.set("X-RateLimit-Remaining", String(remaining));
 
@@ -113,8 +122,9 @@ export async function POST(req: Request) {
       headers,
     });
   } catch (e: unknown) {
-    const message = e instanceof Error ? e.message : "Unknown error";
-    return new Response(JSON.stringify({ error: message }), {
+    const diagnostic = classifyProviderFailure(e);
+    console.warn("Chat request failed", { issue: diagnostic.code });
+    return new Response(JSON.stringify({ error: diagnostic.message }), {
       status: 500,
       headers: { "Content-Type": "application/json" },
     });
