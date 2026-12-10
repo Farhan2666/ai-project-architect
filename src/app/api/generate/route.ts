@@ -5,6 +5,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { getPipelineSystemPrompt } from "@/utils/pipeline";
 import { rateLimit } from "@/lib/rate-limit";
 import { getProviderConfig, type AIProvider } from "@/lib/provider-registry";
+import { createDiagnosableTextStream, classifyProviderFailure } from "@/lib/provider-diagnostics";
 
 // Endpoint khusus untuk Auto Generate All
 // Menggunakan toTextStreamResponse() sehingga client bisa baca plain text
@@ -71,21 +72,29 @@ export async function POST(req: Request) {
       model: llmModel,
       system: systemPrompt,
       messages: [{ role: "user", content: prompt }],
+      maxRetries: 0,
+      onError({ error }) {
+        const diagnostic = classifyProviderFailure(error);
+        console.warn("Generation request failed", { provider, model: modelName, stage: stageIndex, issue: diagnostic.code });
+      },
     });
 
-    // Gunakan toTextStreamResponse() → plain text stream, mudah dibaca client
-    const response = result.toTextStreamResponse();
-    const headers = new Headers(response.headers);
-    headers.set("X-RateLimit-Remaining", String(remaining));
-
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
+    // AI SDK toTextStreamResponse() discards provider error events. Use the
+    // full stream so HTTP-200 failures are visible to the browser.
+    return new Response(
+      createDiagnosableTextStream(result.fullStream),
+      {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-RateLimit-Remaining": String(remaining),
+        },
+      },
+    );
   } catch (e: unknown) {
-    const message = e instanceof Error ? e.message : "Unknown error";
-    return new Response(JSON.stringify({ error: message }), {
+    const diagnostic = classifyProviderFailure(e);
+    console.warn("Generation handler failed", { issue: diagnostic.code });
+    return new Response(JSON.stringify({ error: diagnostic.message }), {
       status: 500,
       headers: { "Content-Type": "application/json" },
     });
