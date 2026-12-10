@@ -2,7 +2,7 @@
 
 import { useRef, useEffect, useState, useCallback } from "react";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
@@ -11,10 +11,8 @@ import { useProjectStore, STAGES, type StageId } from "@/store/project";
 import { Send, Loader2, Key, ChevronRight, Mic, MicOff, Sparkles, Zap } from "lucide-react";
 import { useToast } from "@/components/toast";
 
-function getMessageDisplayContent(m: any): string {
-  const rawText = m.parts && m.parts.length > 0
-    ? m.parts.filter((p: any) => p.type === "text").map((p: any) => p.text).join("")
-    : m.content || "";
+function getMessageDisplayContent(m: UIMessage): string {
+  const rawText = m.parts.filter((part) => part.type === "text").map((part) => part.text).join("");
 
   if (rawText.startsWith('[MODE MAGIC] Ide kasarku: "')) {
     const match = rawText.match(/^\[MODE MAGIC\] Ide kasarku: "([\s\S]*?)"\n\nTugasmu:/);
@@ -90,7 +88,7 @@ async function readPlainStream(res: Response): Promise<string> {
 }
 
 export default function ChatPanel() {
-  const { apiKey, provider, baseURL, model, openModal } = useApiKeyStore();
+  const { apiKey, provider, openModal } = useApiKeyStore();
   const store = useProjectStore();
   const { activeStage, markStageComplete, nextStage, appName, setAppName, updateStageData, appendDocument, isStageComplete, setActiveStage } = store;
   const { show } = useToast();
@@ -101,7 +99,7 @@ export default function ChatPanel() {
   const isGeneratingDocRef = useRef(false);
   const [input, setInput] = useState("");
   const [isListening, setIsListening] = useState(false);
-  const [hasMicSupport, setHasMicSupport] = useState(true);
+  const [hasMicSupport] = useState(() => typeof window !== "undefined" && !!(window.SpeechRecognition || window.webkitSpeechRecognition));
   // State untuk fitur Auto Generate All
   const [isAutoRunning, setIsAutoRunning] = useState(false);
   const [autoError, setAutoError] = useState<string | null>(null);
@@ -112,8 +110,10 @@ export default function ChatPanel() {
   const stageRef = useRef(activeStage);
   const isLoadingRef = useRef(false);
   const stageInfoRef = useRef(stageInfo);
-  stageRef.current = activeStage;
-  stageInfoRef.current = stageInfo;
+  useEffect(() => {
+    stageRef.current = activeStage;
+    stageInfoRef.current = stageInfo;
+  }, [activeStage, stageInfo]);
 
   // BUG FIX #1: kirim `stage` di body agar server pakai system prompt yang benar
   const { messages, sendMessage, regenerate, status, error } = useChat({
@@ -145,13 +145,13 @@ export default function ChatPanel() {
         return body;
       },
     }),
-    onFinish: (result: any) => {
+    onFinish: (result) => {
       const s = stageRef.current;
       const info = stageInfoRef.current;
       const stageKey = ["brand", "prd", "srs", "sdd", "ux", "tasks"][s];
       const text = result.message.parts
-        .filter((p: any) => p.type === "text")
-        .map((p: any) => p.text)
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
         .join("")
         .trim();
 
@@ -184,7 +184,7 @@ export default function ChatPanel() {
   });
 
   const isLoading = status === "streaming" || status === "submitted";
-  isLoadingRef.current = isLoading;
+  useEffect(() => { isLoadingRef.current = isLoading; }, [isLoading]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -240,9 +240,6 @@ export default function ChatPanel() {
   }, [isListening]);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      setHasMicSupport(!!(window.SpeechRecognition || window.webkitSpeechRecognition));
-    }
     return () => { recognitionRef.current?.stop(); };
   }, []);
 
